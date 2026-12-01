@@ -10,6 +10,14 @@ contract: new fields, params, and endpoints are additive, and existing
 response shapes are never broken or removed. Expect MINOR bumps for new
 capabilities and PATCH bumps for fixes — MAJOR bumps should be rare.
 
+## [2.7.2]
+
+No endpoint, parameter or response field changes, and no database migration.
+
+### Fixed
+- **Descriptions keep their paragraph breaks.** Book `description` and `summary`, author `description` and series `description` had every HTML tag removed with nothing in its place, so "...SERIES</p><p>It is 2058..." came back as "...SERIES It is 2058..." with the paragraphs run together. A `<br>` is now a line break (`\n`), and the closing tag of a paragraph, div, heading, list item, list, ordered list or blockquote is a blank line (`\n\n`). The text is plain text with `\n`, not HTML. All other tags are still dropped, so links, emphasis, and the headings and list bullets themselves are not kept. Spaces and tabs next to a line break are trimmed too, which also applies to text that has no markup, so "a \n b" is now "a\nb".
+- **Books already stored keep the old, run-together text until they are fetched from Audible again.** The original HTML is not stored, so there is nothing to rebuild them from. When a book is fetched again, the writer's longer-text rule takes the new text only if it is longer than what is stored, which it usually is because it carries the breaks. A description whose only breaks were a `<br>` with a space on each side, or whose text had spaces around existing line breaks, comes out the same length or shorter, so the stored text stays as it is. The same applies to author and series descriptions.
+
 ## [2.7.1]
 
 No endpoint, parameter or response field changes, and no database migration.

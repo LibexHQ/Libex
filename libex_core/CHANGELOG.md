@@ -13,6 +13,13 @@ the first published version. Entries for earlier versions record changes made
 before publication: they are historical record for whoever embeds this package,
 not evidence that anyone consumed a given version at the time it was cut.
 
+## [0.27.3]
+
+No change to the package's signatures, exports or return shapes.
+
+### Fixed
+- **`strip_html` now keeps paragraph and line breaks.** It removed every tag with nothing in its place, so "...SERIES</p><p>It is 2058..." came out as "...SERIES It is 2058...". A `<br>` is now `\n`, and the closing tag of `p`, `div`, `h1` to `h6`, `li`, `ul`, `ol` or `blockquote` is `\n\n`, before the remaining tags are removed. Spaces and tabs next to a line break are trimmed, which also applies to text with no markup, so "a \n b" is now "a\nb". The same text is what `normalize_product`, the author profile and the series normalizer put in `description` and `summary`, so embedders will see line breaks in those strings where there were none. Other tags are still dropped. I counted this a PATCH because no signature, field or type changed, only the content of strings that were wrong; a store that already holds the old text keeps it until the book is fetched again, and then only if the new text is longer, because the writer keeps the longer of the two and a tie keeps what is stored.
+
 ## [0.27.2]
 
 No change to the package's public surface.

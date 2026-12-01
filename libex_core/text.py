@@ -26,12 +26,18 @@ def strip_html(text: str | None) -> str | None:
     Strips HTML tags and cleans up Audible text artifacts.
     Handles: HTML tags, escaped quotes, literal \\r\\n sequences,
     leading/trailing quotes, and excessive whitespace.
+    Before the tags are dropped, <br> becomes a newline and a closing
+    p/div/h1-h6/li/ul/ol/blockquote becomes a paragraph break, so block
+    text doesn't fuse; spaces and tabs next to a newline are trimmed.
     Returns None for empty, whitespace-only, or None input.
     """
     if not text:
         return None
+    # Block boundaries become breaks before the tags go, or paragraphs fuse
+    cleaned = re.sub(r'<br\b[^>]*>', '\n', text, flags=re.IGNORECASE)
+    cleaned = re.sub(r'</(?:p|div|h[1-6]|li|ul|ol|blockquote)\s*>', '\n\n', cleaned, flags=re.IGNORECASE)
     # Strip HTML tags
-    cleaned = re.sub(r'<[^>]+>', '', text)
+    cleaned = re.sub(r'<[^>]+>', '', cleaned)
     # Replace literal \r\n and \n sequences with actual newlines
     cleaned = cleaned.replace('\\r\\n', '\n').replace('\\n', '\n')
     cleaned = cleaned.replace('\r\n', '\n').replace('\r', '\n')
@@ -41,6 +47,8 @@ def strip_html(text: str | None) -> str | None:
     cleaned = cleaned.strip()
     if len(cleaned) >= 2 and cleaned[0] == '"' and cleaned[-1] == '"':
         cleaned = cleaned[1:-1].strip()
+    # No spaces or tabs hugging a line break
+    cleaned = re.sub(r'[ \t]*\n[ \t]*', '\n', cleaned)
     # Collapse multiple newlines into double (paragraph breaks)
     cleaned = re.sub(r'\n{3,}', '\n\n', cleaned)
     # Collapse multiple spaces into one

@@ -58,6 +58,56 @@ def test_strip_html_handles_complex_html():
 
 
 # ============================================================
+# STRIP HTML - BLOCK BOUNDARIES
+# ============================================================
+
+def test_strip_html_paragraphs_become_breaks():
+    """Each closing paragraph is a blank line, so paragraphs do not fuse."""
+    html = "<p><b>HEADER</b></p><p>Para one...</p><p>Para two.</p>"
+    assert strip_html(html) == "HEADER\n\nPara one...\n\nPara two."
+
+
+def test_strip_html_br_variants_become_single_newline():
+    """br in every spelling is one newline."""
+    for tag in ("<br>", "<br/>", "<br />", "<BR>", "<br class='x'>"):
+        assert strip_html(f"a{tag}b") == "a\nb"
+
+
+def test_strip_html_tags_are_case_and_attribute_tolerant():
+    """Uppercase tags and attributes still break."""
+    assert strip_html('<P class="x">One</P ><P>Two</P>') == "One\n\nTwo"
+
+
+def test_strip_html_other_block_tags_break():
+    """div, headings, list items and blockquote close a paragraph."""
+    for tag in ("div", "h1", "h6", "li", "ul", "ol", "blockquote"):
+        assert strip_html(f"<{tag}>A</{tag}><{tag}>B</{tag}>") == "A\n\nB"
+
+
+def test_strip_html_inline_tags_stay_inline():
+    """Inline closers produce no break."""
+    assert strip_html("a<b>b</b>c <i>d</i><span>e</span><a href='x'>f</a>") == "abc def"
+
+
+def test_strip_html_unlisted_tags_do_not_break():
+    """Closers outside the block list, and tags that only start like br, stay inline."""
+    assert strip_html("a<break>b</pre>c") == "abc"
+    assert strip_html("<pre>x</pre><pre>y</pre>") == "xy"
+    assert strip_html("<table>x</table><span>y</span>") == "xy"
+    assert strip_html("a<brx>b<bra/>c") == "abc"
+
+
+def test_strip_html_whitespace_between_paragraphs_is_tidy():
+    """No stray spaces or extra blank lines around a break."""
+    assert strip_html("<p>One. </p> \n <p> Two.</p>\n\n\n<p>Three.</p>") == "One.\n\nTwo.\n\nThree."
+
+
+def test_strip_html_markup_free_text_unchanged():
+    """Text with no markup and no spaced newlines comes out as it went in."""
+    assert strip_html("Plain text.\n\nSecond one, 1 < 2.") == "Plain text.\n\nSecond one, 1 < 2."
+
+
+# ============================================================
 # STRIP HTML — ESCAPE SEQUENCE CLEANING
 # ============================================================
 

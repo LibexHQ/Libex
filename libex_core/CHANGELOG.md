@@ -13,6 +13,22 @@ the first published version. Entries for earlier versions record changes made
 before publication: they are historical record for whoever embeds this package,
 not evidence that anyone consumed a given version at the time it was cut.
 
+## [0.27.4]
+
+This release adds a migration for Postgres stores: run `alembic upgrade head` on any store you already have. A SQLite store is not affected; the revision does nothing there. No change to the package's public surface.
+
+### Fixed
+- **Sorted reads on a Postgres store no longer read and sort the whole filtered set.** `books` had no index on any sort column, so `apply_sort` on a large store fetched every matching book before returning the first page. The migration builds 24 btree indexes: for each of `title`, `updated_at`, `release_date`, `rating`, `length_minutes`, `language` and `publisher`, one on region, the column and ASIN, and a partial one on the column and ASIN where `is_primary`. The five nullable columns also get a descending twin with `NULLS LAST`. The models declare them for Postgres only. The primary-record filter used by sorted reads is now written as a bare column test rather than `IS true`, so the partial indexes can serve it; the records returned are the same, since the column is never empty. Only the title indexes were timed, on the hosted store of about 3 million books: a filtered sort that took 7 to 12 seconds took 0.36.
+- **This chain upgrades in one transaction, so the indexes are not built concurrently.** While each is built, writes to `books` wait; on a large Postgres store that is a long lock, so run the upgrade when nothing is writing. Reads carry on.
+- **`apply_sort` no longer adds `NULLS LAST` to `title` and `updated_at`.** Neither column can be empty, so the order of results is unchanged, but without the clause a descending sort can use the index. The nullable columns still sort empty values last in both directions.
+
+## [0.27.3]
+
+No change to the package's signatures, exports or return shapes.
+
+### Fixed
+- **`strip_html` now keeps paragraph and line breaks.** It removed every tag with nothing in its place, so "...SERIES</p><p>It is 2058..." came out as "...SERIES It is 2058...". A `<br>` is now `\n`, and the closing tag of `p`, `div`, `h1` to `h6`, `li`, `ul`, `ol` or `blockquote` is `\n\n`, before the remaining tags are removed. Spaces and tabs next to a line break are trimmed, which also applies to text with no markup, so "a \n b" is now "a\nb". The same text is what `normalize_product`, the author profile and the series normalizer put in `description` and `summary`, so embedders will see line breaks in those strings where there were none. Other tags are still dropped. I counted this a PATCH because no signature, field or type changed, only the content of strings that were wrong; a store that already holds the old text keeps it until the book is fetched again, and then only if the new text is longer, because the writer keeps the longer of the two and a tie keeps what is stored.
+
 ## [0.27.2]
 
 No change to the package's public surface.

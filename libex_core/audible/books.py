@@ -919,12 +919,11 @@ def normalize_product(product: dict, region: str) -> dict[str, Any]:
         # partly consumed rather than reproduced, so it is not in
         # _REPRODUCED_KEYS and appears in audibleExtras as well.
         "publicationDatetime": product.get("publication_datetime"),
-        # Stored exactly as Audible sent it, markup and all. strip_html
-        # replaces a tag with nothing, so a paragraph break becomes no break
-        # at all and "...end.</p><p>Next..." reads as "...end.Next..." --
-        # paragraph structure destroyed in the one field whose whole job is
-        # the long description. This field is excluded from the blob, so this
-        # is the only copy of it there is.
+        # Stored exactly as Audible sent it, markup and all. strip_html keeps
+        # paragraph and line breaks but still drops every tag, so headings,
+        # lists, links and emphasis are lost in the one field whose whole job
+        # is the long description. This field is excluded from the blob, so
+        # this is the only copy of it there is.
         "extendedProductDescription": _reproduce(product, "extended_product_description"),
         "productState": _reproduce(product, "product_state"),
         "audibleExtras": extras,

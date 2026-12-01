@@ -10,6 +10,27 @@ contract: new fields, params, and endpoints are additive, and existing
 response shapes are never broken or removed. Expect MINOR bumps for new
 capabilities and PATCH bumps for fixes — MAJOR bumps should be rare.
 
+## [2.7.3]
+
+No endpoint, parameter or response field changes, and the order of results is unchanged. One database migration, which builds 24 indexes on `books`. I counted this a PATCH: it fixes slow queries and adds no capability.
+
+### Fixed
+- **Sorted book queries no longer read and sort the whole filtered set.** `books` had no index on any sort column, so a request with `sort` had to fetch every matching book before it could return the first page. `/db/book?region=us&language=english&genre=Thriller&sort=title` took 7 to 12 seconds; with the title indexes in place the same request took 0.36 seconds, and page 50 about a second. The indexes cover book sorting, on the sort fields `title`, `updatedAt`, `releaseDate`, `rating`, `lengthMinutes`, `language` and `publisher`. Only the title indexes were measured; I expect the others to behave the same, since they are built the same way. Narrator sorts share the same sorting code and the `NULLS LAST` change below, but get no new index.
+- **The migration builds the indexes.** For each of the seven sort columns it builds one index for requests with a `region` and a partial one, over primary records only, for requests without. The columns that can be empty (all but `title` and `updatedAt`) also get a descending twin, since empty values sort last in both directions. That is 24 in all. They are built concurrently, so reads and writes carry on, but the migration runs when the container starts and the API does not start serving until it has finished, and each concurrent build waits for any transaction already open, with no lock timeout. A running backup dump counts: one build waited 22 minutes behind a backup's read of `books`, so start the deploy when no backup is running. Expect 15 to 30 minutes of building, plus any such wait, and about 4 to 5 GB on a library of 3 million books. An interrupted build leaves an invalid index, which the next start drops and rebuilds. A valid one is logged as already present and skipped, so the same statements can be run by hand ahead of the deploy. The first request after a build can still take a few seconds while the index is read from disk.
+- **Sorting by `title` or `updatedAt` no longer carries a `NULLS LAST` clause.** Those two columns are never empty, so the clause changed nothing, but it stopped the index from serving descending order. The order of results is the same, and for the columns that can be empty empty values still come last in both directions.
+- **Lists that read primary records only can now use the partial indexes.** The filter for primary records was written in a form Postgres would not match to them. It is written plainly now. Which records come back is the same, since that column is never empty.
+
+### Changed
+- **The indexes cost disk and some write time.** Background saves to `books` (the seeder, backfill, refresh and the persist queue) do more index writing, since 24 more indexes are kept up to date. `updatedAt` is set on every save, so indexing it also moves saves that used to skip index updates onto the full path: since the last statistics reset, `books` had about 11 million updates and about a quarter of them took the cheaper path. Responses do not wait on it. I have not measured the added write time.
+
+## [2.7.2]
+
+No endpoint, parameter or response field changes, and no database migration.
+
+### Fixed
+- **Descriptions keep their paragraph breaks.** Book `description` and `summary`, author `description` and series `description` had every HTML tag removed with nothing in its place, so "...SERIES</p><p>It is 2058..." came back as "...SERIES It is 2058..." with the paragraphs run together. A `<br>` is now a line break (`\n`), and the closing tag of a paragraph, div, heading, list item, list, ordered list or blockquote is a blank line (`\n\n`). The text is plain text with `\n`, not HTML. All other tags are still dropped, so links, emphasis, and the headings and list bullets themselves are not kept. Spaces and tabs next to a line break are trimmed too, which also applies to text that has no markup, so "a \n b" is now "a\nb".
+- **Books already stored keep the old, run-together text until they are fetched from Audible again.** The original HTML is not stored, so there is nothing to rebuild them from. When a book is fetched again, the writer's longer-text rule takes the new text only if it is longer than what is stored, which it usually is because it carries the breaks. A description whose only breaks were a `<br>` with a space on each side, or whose text had spaces around existing line breaks, comes out the same length or shorter, so the stored text stays as it is. The same applies to author and series descriptions.
+
 ## [2.7.1]
 
 No endpoint, parameter or response field changes, and no database migration.

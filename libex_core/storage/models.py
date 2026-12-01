@@ -433,6 +433,39 @@ for _name, _column in (
 
 
 # ============================================================
+# SORT INDEXES
+# ============================================================
+# One btree per sortable books column so ORDER BY can walk an index and stop at
+# the page size. A region-scoped request filters on region and a request without
+# one filters on is_primary, so each column gets both shapes: (region, col, asin)
+# and a partial (col, asin) WHERE is_primary. A NOT NULL column has no NULLs and
+# one index serves both directions; a nullable column sorts NULLS LAST both ways,
+# so it also gets a DESC NULLS LAST twin. The columns and their nullability must
+# match apply_sort's allow-list. Postgres only; the migrations (d9b4f2a67c15
+# hosted, e4a9c7d25b81 here) build the same set under the same names.
+SORT_INDEX_COLUMNS = (
+    (Book.title, False),
+    (Book.updated_at, False),
+    (Book.release_date, True),
+    (Book.rating, True),
+    (Book.length_minutes, True),
+    (Book.language, True),
+    (Book.publisher, True),
+)
+SORT_INDEXES: dict[str, Index] = {}
+for _column, _nullable in SORT_INDEX_COLUMNS:
+    for _suffix, _key in (("", _column), ("_desc", _column.desc().nulls_last())):
+        if _suffix and not _nullable:
+            continue
+        _region_name = f"ix_books_region_{_column.key}{_suffix}"
+        _primary_name = f"ix_books_primary_{_column.key}{_suffix}"
+        SORT_INDEXES[_region_name] = Index(_region_name, Book.region, _key, Book.asin).ddl_if(dialect="postgresql")
+        SORT_INDEXES[_primary_name] = Index(
+            _primary_name, _key, Book.asin, postgresql_where=text("is_primary")
+        ).ddl_if(dialect="postgresql")
+
+
+# ============================================================
 # FOLDED SEARCH INDEXES
 # ============================================================
 # What the ranked /db search reads: the same text lowercased and with accents

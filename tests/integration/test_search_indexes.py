@@ -75,7 +75,7 @@ def _oids(sync_url):
 
 def test_the_revision_builds_the_function_and_every_index_with_the_pinned_definition(db):
     sync_url, async_url = db
-    run_alembic(async_url, "upgrade", "head")
+    run_alembic(async_url, "upgrade", HEAD)
     assert _defs(sync_url) == PINNED
     [row] = _sql(sync_url, FUNCTION_SQL)
     assert row[:6] == (FOLD_FUNCTION_BODY, "sql", "i", True, "s", "text")
@@ -89,7 +89,7 @@ def test_the_revision_builds_the_function_and_every_index_with_the_pinned_defini
 def test_up_down_up_on_a_populated_database_keeps_the_rows_and_both_extensions(db):
     sync_url, async_url = db
     _sql(sync_url, f"INSERT INTO books (asin, region, title, {NOT_NULL}) VALUES ('B0FOLD0002', 'us', 'Kept', {NOT_NULL_VALUES})")
-    run_alembic(async_url, "upgrade", "head")
+    run_alembic(async_url, "upgrade", HEAD)
     assert _defs(sync_url) == PINNED
 
     run_alembic(async_url, "downgrade", BEFORE)
@@ -99,7 +99,7 @@ def test_up_down_up_on_a_populated_database_keeps_the_rows_and_both_extensions(d
     assert _version(sync_url) == [(BEFORE,)]
     assert _sql(sync_url, "SELECT title FROM books") == [("Kept",)]
 
-    run_alembic(async_url, "upgrade", "head")
+    run_alembic(async_url, "upgrade", HEAD)
     assert _defs(sync_url) == PINNED
     assert _sql(sync_url, "SELECT count(*) FROM pg_index WHERE NOT indisvalid") == [(0,)]
     assert _sql(sync_url, "SELECT title FROM books") == [("Kept",)]
@@ -112,7 +112,7 @@ def test_a_database_prepared_ahead_of_the_deploy_is_left_alone(db):
     function = _sql(sync_url, "SELECT 'public.libex_fold(text)'::regprocedure::oid")
     assert len(oids) == len(PINNED)
 
-    run_alembic(async_url, "upgrade", "head")
+    run_alembic(async_url, "upgrade", HEAD)
 
     assert _oids(sync_url) == oids
     assert _sql(sync_url, "SELECT 'public.libex_fold(text)'::regprocedure::oid") == function
@@ -122,7 +122,7 @@ def test_a_database_prepared_ahead_of_the_deploy_is_left_alone(db):
 
 def test_an_invalid_leftover_from_a_killed_build_is_rebuilt(db):
     sync_url, async_url = db
-    run_alembic(async_url, "upgrade", "head")
+    run_alembic(async_url, "upgrade", HEAD)
     victim = "ix_books_fold_title_gin"
     before = dict(_oids(sync_url))
     # What a killed CONCURRENTLY build leaves behind.
@@ -130,7 +130,7 @@ def test_an_invalid_leftover_from_a_killed_build_is_rebuilt(db):
     assert _sql(sync_url, "SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass(:n)", n=victim) == [(False,)]
     _sql(sync_url, "UPDATE alembic_version SET version_num = :v", v=BEFORE)
 
-    run_alembic(async_url, "upgrade", "head")
+    run_alembic(async_url, "upgrade", HEAD)
 
     assert _sql(sync_url, "SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass(:n)", n=victim) == [(True,)]
     after = dict(_oids(sync_url))
@@ -161,7 +161,7 @@ def test_an_existing_function_that_differs_is_refused_and_kept(db, ddl, what):
     before = _sql(sync_url, FUNCTION_SQL)
 
     with pytest.raises(Exception) as raised:
-        run_alembic(async_url, "upgrade", "head")
+        run_alembic(async_url, "upgrade", HEAD)
 
     assert "does not match the definition" in str(raised.value) and what in str(raised.value)
     assert _sql(sync_url, FUNCTION_SQL) == before
@@ -177,20 +177,20 @@ def test_a_function_owned_by_another_role_or_overloaded_is_refused(db):
     _sql(sync_url, f"CREATE ROLE {role}")
     _sql(sync_url, f"ALTER FUNCTION public.libex_fold(text) OWNER TO {role}")
     with pytest.raises(Exception) as raised:
-        run_alembic(async_url, "upgrade", "head")
+        run_alembic(async_url, "upgrade", HEAD)
     assert "owner" in str(raised.value) and "does not match the definition" in str(raised.value)
 
     _sql(sync_url, "ALTER FUNCTION public.libex_fold(text) OWNER TO CURRENT_USER")
     _sql(sync_url, "CREATE FUNCTION public.libex_fold(text, text) RETURNS text LANGUAGE sql IMMUTABLE AS $$SELECT $1$$")
     with pytest.raises(Exception) as raised:
-        run_alembic(async_url, "upgrade", "head")
+        run_alembic(async_url, "upgrade", HEAD)
     assert "2 functions named libex_fold exist, expected exactly one" in str(raised.value)
     assert _defs(sync_url) == {} and _version(sync_url) == [(BEFORE,)]
 
 
 def test_an_index_with_the_right_name_and_another_definition_is_refused_then_built_once_removed(db):
     sync_url, async_url = db
-    run_alembic(async_url, "upgrade", "head")
+    run_alembic(async_url, "upgrade", HEAD)
     victim = "ix_authors_fold_name_gin"
     _sql(sync_url, f"DROP INDEX {victim}")
     _sql(sync_url, f"CREATE INDEX {victim} ON authors USING gin (name public.gin_trgm_ops)")
@@ -198,14 +198,14 @@ def test_an_index_with_the_right_name_and_another_definition_is_refused_then_bui
     _sql(sync_url, "UPDATE alembic_version SET version_num = :v", v=BEFORE)
 
     with pytest.raises(Exception) as raised:
-        run_alembic(async_url, "upgrade", "head")
+        run_alembic(async_url, "upgrade", HEAD)
 
     assert f"{victim} already exists with a different definition" in str(raised.value)
     assert _defs(sync_url)[victim] == wrong != PINNED[victim]
     assert _version(sync_url) == [(BEFORE,)]
 
     _sql(sync_url, f"DROP INDEX {victim}")
-    run_alembic(async_url, "upgrade", "head")
+    run_alembic(async_url, "upgrade", HEAD)
     assert _defs(sync_url) == PINNED and _version(sync_url) == [(HEAD,)]
 
 
@@ -215,7 +215,7 @@ def test_unaccent_outside_public_is_refused_before_anything_is_built(db):
     _sql(sync_url, "CREATE EXTENSION unaccent WITH SCHEMA ext")
 
     with pytest.raises(Exception) as raised:
-        run_alembic(async_url, "upgrade", "head")
+        run_alembic(async_url, "upgrade", HEAD)
 
     assert "unaccent is installed in the ext schema" in str(raised.value)
     assert _defs(sync_url) == {}

@@ -129,6 +129,9 @@ async def test_the_planner_uses_the_index_for_an_unescaped_ilike(url):
     try:
         async with engine.connect() as connection:
             await connection.execute(text("SET enable_seqscan = off"))
+            # The sort btrees can answer a filter on a tiny table too; leave only the bitmap path.
+            await connection.execute(text("SET enable_indexscan = off"))
+            await connection.execute(text("SET enable_indexonlyscan = off"))
             plan = "\n".join(
                 row[0] for row in await connection.execute(
                     text("EXPLAIN SELECT asin FROM books WHERE title ILIKE '%hobb%'")

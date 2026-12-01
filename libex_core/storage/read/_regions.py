@@ -45,4 +45,5 @@ def only_first_stored(stmt: Select, model=Book) -> Select:
     pass, so a list never returns a record different from the one a lookup of
     the same ASIN gives.
     """
-    return stmt.where(model.is_primary.is_(True))
+    # Bare, not .is_(True): `IS true` does not match the partial indexes' WHERE is_primary.
+    return stmt.where(model.is_primary)

@@ -98,6 +98,9 @@ def test_the_planner_uses_the_index_for_an_unescaped_ilike(db):
     try:
         with eng.connect() as c:
             c.execute(text("SET enable_seqscan = off"))
+            # The sort btrees can answer a filter on a tiny table too; leave only the bitmap path.
+            c.execute(text("SET enable_indexscan = off"))
+            c.execute(text("SET enable_indexonlyscan = off"))
             plans = {
                 col: "\n".join(r[0] for r in c.execute(text(f"EXPLAIN SELECT asin FROM books WHERE {col} ILIKE '%hobb%'")))
                 for col in ("title", "subtitle")

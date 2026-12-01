@@ -54,7 +54,8 @@ def apply_sort(
     Unknown sort fields are ignored (statement returned unchanged) rather than
     raising, so a bad value never 500s; callers validate against their own enum.
 
-    NULLs sort last in both directions. Text columns order by the backend's own
+    NULLs sort last in both directions (NOT NULL columns have none, so they
+    carry no NULLS clause). Text columns order by the backend's own
     collation, so Postgres follows its database locale and SQLite compares
     bytes: the same rows can come back in a different order for mixed-case or
     accented titles.
@@ -67,6 +68,9 @@ def apply_sort(
         return stmt
 
     direction = (order or "asc").lower()
-    if direction == "desc":
-        return stmt.order_by(column.desc().nulls_last())
-    return stmt.order_by(column.asc().nulls_last())
+    ordered = column.desc() if direction == "desc" else column.asc()
+    # A NOT NULL column has no NULLs to place, and an explicit NULLS clause
+    # would stop a btree index serving the descending order.
+    if getattr(column.expression, "nullable", True):
+        ordered = ordered.nulls_last()
+    return stmt.order_by(ordered)

@@ -53,13 +53,14 @@ def include_object_for(dialect_name: str):
     trigram indexes read as missing from a SQLite database. Indexes reflected
     from the database are kept, except the folded search indexes: alembic cannot
     compare an expression index, so those are left out on both sides and the
-    migrations alone own them."""
-    from libex_core.storage.models import CORE_TABLES, FOLDED_INDEX_NAMES
+    migrations alone own them, as they do the sort indexes (DESC NULLS LAST is an
+    expression to alembic too)."""
+    from libex_core.storage.models import CORE_TABLES, FOLDED_INDEX_NAMES, SORT_INDEXES
 
     def include_object(obj, name, type_, reflected, compare_to):
         if type_ == "table":
             return name in CORE_TABLES
-        if type_ == "index" and name in FOLDED_INDEX_NAMES:
+        if type_ == "index" and (name in FOLDED_INDEX_NAMES or name in SORT_INDEXES):
             return False
         if type_ == "index" and not reflected:
             only = getattr(getattr(obj, "_ddl_if", None), "dialect", None)

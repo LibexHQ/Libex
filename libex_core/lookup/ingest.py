@@ -194,6 +194,7 @@ async def ingest_series(
         "asin": normalise_asin(series.asin),
         "name": series.name,
         "description": series.description,
+        "descriptionHtml": series.descriptionHtml,
         "region": region,
         "audibleExtras": series.audibleExtras,
         "extrasWithheld": series.extrasWithheld,

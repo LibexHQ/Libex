@@ -453,7 +453,9 @@ def test_normalize_chapters_does_not_mutate_its_input():
 
 def test_normalize_series_omits_both_keys_for_a_product_with_only_the_consumed_keys():
     out = normalize_series({"asin": "B0SERIES1X", "title": "T", "publisher_summary": "S"}, "us")
-    assert list(out) == ["asin", "name", "description", "region", "position", "updatedAt"]
+    assert list(out) == [
+        "asin", "name", "description", "descriptionHtml", "region", "position", "updatedAt",
+    ]
 
 
 def test_normalize_series_carries_every_other_key_in_audible_extras_verbatim():

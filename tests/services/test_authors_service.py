@@ -207,6 +207,58 @@ def test_normalize_author_empty_bio_returns_none():
     assert result["description"] is None
 
 
+LIVE_CONTRIBUTOR = {
+    "contributor": {
+        "bio": "<p>Writes <b>big</b> books.</p>",
+        "contributor_id": "B000APF21M",
+        "name": "Frank Herbert",
+        "profile_image_url": "https://m.media-amazon.com/images/I/fh.jpg",
+    },
+    "response_groups": ["always-returned"],
+}
+
+
+def test_normalize_author_maps_the_full_live_contributor_record_to_the_response_keys_only():
+    """Every key Audible sends is either mapped or a recorded exclusion, and
+    the output carries exactly the published AuthorResponse keys."""
+    from libex_core.models import AuthorResponse
+
+    result = normalize_author(LIVE_CONTRIBUTOR, "B000APF21M", "us")
+
+    assert result["asin"] == "B000APF21M"
+    assert result["name"] == "Frank Herbert"
+    assert result["image"] == "https://m.media-amazon.com/images/I/fh.jpg"
+    assert result["description"] == "Writes big books."
+    assert set(result) == set(AuthorResponse.model_fields)
+    assert "contributor_id" not in result and "response_groups" not in result
+
+
+def test_normalize_author_serves_the_requested_asin_not_the_one_audible_echoed():
+    data = {"contributor": {**LIVE_CONTRIBUTOR["contributor"], "contributor_id": "b000apf21m"}}
+    assert normalize_author(data, "B000APF21M", "us")["asin"] == "B000APF21M"
+
+
+@pytest.mark.parametrize("contributor", [
+    {"contributor_id": "B000APF21M"},
+    {"contributor_id": "B000APF21M", "name": None},
+    {"contributor_id": "B000APF21M", "name": ""},
+])
+def test_normalize_author_with_a_missing_or_null_name_is_an_empty_name_not_an_error(contributor):
+    result = normalize_author({"contributor": contributor}, "B000APF21M", "us")
+    assert result["name"] == ""
+    assert result["asin"] == "B000APF21M"
+
+
+def test_normalize_author_with_no_bio_has_no_description_and_other_fields_still_map():
+    contributor = {k: v for k, v in LIVE_CONTRIBUTOR["contributor"].items() if k != "bio"}
+    result = normalize_author({"contributor": contributor}, "B000APF21M", "us")
+    assert result["description"] is None
+    assert result["name"] == "Frank Herbert"
+    assert normalize_author(
+        {"contributor": {**contributor, "bio": None}}, "B000APF21M", "us"
+    )["description"] is None
+
+
 def test_normalize_author_handles_missing_contributor():
     """Normalizer handles response without contributor wrapper."""
     data = {"name": "Frank Herbert", "bio": "An author.", "profile_image_url": None}

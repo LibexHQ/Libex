@@ -24,6 +24,7 @@ def series_to_dict(s: Series) -> dict[str, Any]:
         "asin": s.asin,
         "name": s.title,
         "description": s.description,
+        "descriptionHtml": s.description_html,
         "region": s.region,
         "position": None,
         "updatedAt": s.updated_at.isoformat() if s.updated_at else None,

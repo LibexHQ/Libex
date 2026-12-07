@@ -93,6 +93,8 @@ def _make_book(asin="B08G9PRS1K", title="Test Book", region="us"):
     b.region = region
     b.description = "A description."
     b.summary = "A summary."
+    b.description_html = "<p>A description.</p>"
+    b.summary_html = "<p>A summary.</p>"
     b.publisher = "Test Publisher"
     b.copyright = None
     b.isbn = "9780000000000"
@@ -353,6 +355,24 @@ async def test_get_book_from_db_returns_dict_on_hit():
     result = await get_book_from_db(session, "B08G9PRS1K")
     assert result is not None
     assert result["asin"] == "B08G9PRS1K"
+
+
+@pytest.mark.asyncio
+async def test_get_book_from_db_serves_the_stored_html_twins_beside_the_plain_text():
+    session = _make_session_with_book(_make_book())
+    result = await get_book_from_db(session, "B08G9PRS1K")
+    assert result["descriptionHtml"] == "<p>A description.</p>"
+    assert result["summaryHtml"] == "<p>A summary.</p>"
+    assert (result["description"], result["summary"]) == ("A description.", "A summary.")
+
+
+@pytest.mark.asyncio
+async def test_get_book_from_db_serves_null_twins_for_a_row_never_refetched():
+    book = _make_book()
+    book.description_html = None
+    book.summary_html = None
+    result = await get_book_from_db(_make_session_with_book(book), "B08G9PRS1K")
+    assert result["descriptionHtml"] is None and result["summaryHtml"] is None
 
 
 @pytest.mark.asyncio

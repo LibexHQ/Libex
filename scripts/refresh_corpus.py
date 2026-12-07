@@ -724,18 +724,22 @@ async def _refresh_chunk(
             run.books_refreshed += len(books)
             run.books_not_found += max(0, len(asins) - len(books))
     except NotFoundException:
-        # Not counted as a failure, and never a retry signal. get_books_by_asins
-        # raises this only for an empty ASIN list, and _chunks_for_page never
-        # hands this caller one -- every chunk it builds carries at least one
-        # ASIN. A 404 for an individual ASIN never reaches here either: it is
-        # absorbed into the normal return as a shortfall between what was asked
-        # for and what came back, which the success branch above already
-        # counts via books_not_found. An outage with nothing in the DB to fall
-        # back on is what reaches the generic except below instead, as an
-        # AudibleAPIException, and does count as a failed chunk there -- which
-        # resets the region's clean streak. This branch is kept for the
-        # exception get_books_by_asins can still raise, not because the
-        # current chunking reaches it.
+        # Not counted as a failure, and never a retry signal. In the books walk
+        # get_books_by_asins raises this only for an empty ASIN list, and
+        # _chunks_for_page never hands this caller one, so it is unreachable
+        # there: a 404 for an individual ASIN is absorbed into the normal
+        # return as a shortfall, which the success branch above counts via
+        # books_not_found. In the series walk get_series raises it for a 404
+        # or invalid series ASIN, so this is where that series lands, counted
+        # in books_not_found (one per series). An outage with nothing in the
+        # DB to fall back on reaches the generic except below instead, as an
+        # AudibleAPIException, and counts as a failed chunk there -- which
+        # resets the region's clean streak.
+        if series:
+            logger.debug("Refresh: series not found", extra={
+                "region": region,
+                "asin": safe_asin_for_log(asins[0]),
+            })
         run.books_not_found += len(asins)
     except Exception as exc:
         failed = True

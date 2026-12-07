@@ -52,10 +52,10 @@ def normalize_series(product: dict, region: str) -> dict[str, Any]:
     """
     # A summary that is not text is published as no description and rides
     # into the blob under its own key, as sent. publisher_summary is withheld
-    # from the blob only because description and descriptionHtml carry it, so a well-formed
-    # response never writes that key there and no stored entry can be
-    # overwritten; the description column is merged by longer_wins, which
-    # leaves the stored text for an empty one.
+    # from the blob only because description and descriptionHtml carry it, so
+    # a well-formed response never writes that key there and no stored entry
+    # can be overwritten; the description column is merged by longer_wins,
+    # which leaves the stored text for an empty one.
     summary = product.get("publisher_summary")
     unreadable = is_unreadable_text(summary)
     if unreadable:

@@ -32,6 +32,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 # Local
+from libex_core.exceptions import AudibleAPIException, NotFoundException
 from tests.scripts.conftest import set_hosted_transport
 from scripts.refresh_corpus import (
     _Gate,
@@ -995,6 +996,43 @@ async def test_a_failed_series_fetch_is_a_failed_chunk_not_a_refresh():
         await refresh_corpus._refresh_chunk("us", ["B0SERMISS1"], run, ramp, series=True)
 
     assert run.chunks_failed == 1 and run.books_refreshed == 0
+
+
+async def _series_chunk_with(exc, caplog):
+    run = _Run(None)
+    ramp = MagicMock()
+    ramp.record = AsyncMock()
+    session_cm = MagicMock()
+    session_cm.__aenter__ = AsyncMock(return_value=MagicMock())
+    session_cm.__aexit__ = AsyncMock(return_value=False)
+    with patch.object(refresh_corpus, "AsyncSessionFactory", return_value=session_cm), \
+         patch.object(refresh_corpus.series_service, "get_series", AsyncMock(side_effect=exc)), \
+         caplog.at_level(logging.DEBUG, logger="libex"):
+        await refresh_corpus._refresh_chunk("de", ["B0SERMISS1"], run, ramp, series=True)
+    return run
+
+
+@pytest.mark.asyncio
+async def test_a_series_the_fetch_reports_not_found_is_counted_not_failed(caplog):
+    run = await _series_chunk_with(NotFoundException("gone"), caplog)
+
+    assert run.books_not_found == 1
+    assert run.chunks_failed == 0 and run.books_refreshed == 0
+    assert list(run.recent_failures) == [False]
+    record = next(r for r in caplog.records if r.getMessage() == "Refresh: series not found")
+    assert record.levelno == logging.DEBUG
+    assert record.region == "de" and record.asin == "B0SERMISS1"
+    assert not any(r.getMessage() == "Refresh: chunk failed" for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_a_transient_series_error_fails_the_chunk_and_is_not_a_not_found(caplog):
+    run = await _series_chunk_with(AudibleAPIException("503"), caplog)
+
+    assert run.chunks_failed == 1
+    assert run.books_not_found == 0 and run.books_refreshed == 0
+    assert list(run.recent_failures) == [True]
+    assert not any(r.getMessage() == "Refresh: series not found" for r in caplog.records)
 
 
 @pytest.mark.asyncio

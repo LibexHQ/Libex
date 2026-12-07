@@ -243,16 +243,26 @@ async def case_chapters(store):
 async def case_series_and_author(store):
     series = SeriesResponse(
         asin=SERIES, name="The Series", region="us", description="About it",
-        position="3", audibleExtras={"k": "v"},
+        descriptionHtml="<p>About it</p><p>More</p>", position="3", audibleExtras={"k": "v"},
     )
     assert await ingest_series(store, series, region="us") is True
     found = await stored_series(store, SERIES, region="us")
     assert found.value.name == "The Series" and found.value.description == "About it"
     assert found.value.audibleExtras == {"k": "v"} and found.confirmed_at is None
+    assert found.value.descriptionHtml == "<p>About it</p><p>More</p>"
 
-    shorter = SeriesResponse(asin=SERIES, name="The Series", region="us", description="A")
+    shorter = SeriesResponse(
+        asin=SERIES, name="The Series", region="us", description="A", descriptionHtml="<p>A</p>",
+    )
     await ingest_series(store, shorter, region="us")
-    assert (await stored_series(store, SERIES, region="us")).value.description == "About it"
+    kept = (await stored_series(store, SERIES, region="us")).value
+    assert kept.description == "About it" and kept.descriptionHtml == "<p>About it</p><p>More</p>"
+
+    no_html = SeriesResponse(asin=SERIES, name="The Series", region="us")
+    await ingest_series(store, no_html, region="us")
+    assert (await stored_series(store, SERIES, region="us")).value.descriptionHtml == (
+        "<p>About it</p><p>More</p>"
+    )
 
     author = AuthorResponse(
         asin=AUTHOR, name=AUTHOR_NAME, region="us", description="Bio", image="http://i",

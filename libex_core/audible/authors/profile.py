@@ -40,8 +40,8 @@ def normalize_author(data: dict, asin: str, region: str) -> dict[str, Any]:
     bio = contributor.get("bio")
     # Every key Audible sends is either mapped here or a recorded exclusion.
     # The contributor's contributor_id is Audible echoing the requested ASIN
-    # (measured live 2026-12-01 across us/uk/jp/de/fr/in/br/ca: it echoes
-    # lowercase and nonexistent input as given), so it is served as `asin`.
+    # (measured live across us/uk/jp/de/fr/in/br/ca: it echoes lowercase
+    # and nonexistent input as given), so it is served as `asin`.
     # The top-level response_groups is request metadata, not author data.
     return {
         "id": None,

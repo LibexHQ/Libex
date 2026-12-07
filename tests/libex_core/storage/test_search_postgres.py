@@ -535,9 +535,10 @@ async def test_series_without_a_region_answer_with_the_primary_row(pg):
 
 async def test_a_series_record_carries_the_stored_fields(pg):
     [found] = await search.search_series_ranked(pg, "Dragon Cycle")
-    assert set(found) == {"asin", "name", "description", "region", "position", "updatedAt",
-                          "audibleExtras", "extrasWithheld", "bookCount"}
+    assert set(found) == {"asin", "name", "description", "descriptionHtml", "region", "position",
+                          "updatedAt", "audibleExtras", "extrasWithheld", "bookCount"}
     assert found["position"] is None
+    assert found["descriptionHtml"] is None  # the seeded row was never refetched
 
 
 # ============================================================

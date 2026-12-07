@@ -256,6 +256,13 @@ async def test_the_series_route_gives_book_count_zero_when_the_reader_omits_it(a
     assert response.json()[0]["bookCount"] == 0
 
 
+async def test_the_series_route_serves_the_stored_html_twin(async_client):
+    html = {**MOCK_SERIES, "descriptionHtml": "<p>Saga <i>html</i></p>"}
+    with patch(SERIES, new_callable=AsyncMock, return_value=[html, {**MOCK_SERIES, "asin": "B0SERIES02"}]):
+        response = await async_client.get("/db/search/series", params={"name": "Saga"})
+    assert [s["descriptionHtml"] for s in response.json()] == ["<p>Saga <i>html</i></p>", None]
+
+
 async def test_the_author_route_returns_the_author_response_fields(async_client):
     with patch(AUTHORS, new_callable=AsyncMock, return_value=[MOCK_AUTHOR]):
         response = await async_client.get("/db/search/authors", params={"name": "Test Author"})

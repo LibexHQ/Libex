@@ -368,7 +368,7 @@ what a task actually did.
 
 **Caching:** The book, series and author endpoints, plus `/quick-search`, default to serving Libex's stored copy (`cache=true`), which can be up to `CACHE_TTL` seconds old. Pass `cache=false` on any of them to force a live Audible fetch instead.
 
-**HTML content:** `description` and `summary` fields on book responses, `description` on author responses, and `description` on series responses are returned as plain text with HTML stripped.
+**HTML content:** `description` and `summary` on book responses, `description` on series responses and `description` on author responses are plain text, with line breaks kept and the HTML removed. Book responses also carry `descriptionHtml` (the short description) and `summaryHtml` (the long publisher description), and series responses carry `descriptionHtml`, each exactly as Audible sent it, unvalidated and unsanitized, so encode or sanitize it before you render it. They are `null` until that record is next fetched from Audible. Authors have no HTML field, because Audible sends plain-text bios.
 
 **Image URLs:** Cover image URLs are returned with Audible size suffixes stripped, giving you the base high-resolution image URL.
 

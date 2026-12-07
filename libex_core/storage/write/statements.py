@@ -100,6 +100,7 @@ def _build_series_upsert(insert):
         asin=bindparam("asin"),
         title=bindparam("title"),
         description=bindparam("description"),
+        description_html=bindparam("description_html"),
         region=bindparam("region"),
         is_primary=_first_of_its_asin(Series),
         fetched_description=bindparam("fetched_description"),
@@ -120,6 +121,11 @@ def _build_series_upsert(insert):
         set_={
             "title": merge.coalesce(bindparam("title"), Series.title),
             "description": merge.longer_wins(bindparam("description"), Series.description),
+            # longer_wins, never coalesce: a '' from a thin response group
+            # would replace stored markup. A series named by a book binds NULL.
+            "description_html": merge.longer_wins(
+                bindparam("description_html"), Series.description_html
+            ),
             "fetched_description": Series.fetched_description | stmt.excluded.fetched_description,
             # Merged exactly as a book's are; extras_union carries why. A
             # series that arrives through a book's relationships binds both
@@ -204,6 +210,8 @@ def _build_book_upsert(insert):
         is_primary=_first_of_its_asin(Book),
         description=bindparam("description"),
         summary=bindparam("summary"),
+        description_html=bindparam("description_html"),
+        summary_html=bindparam("summary_html"),
         publisher=bindparam("publisher"),
         copyright=bindparam("copyright"),
         isbn=bindparam("isbn"),
@@ -316,6 +324,15 @@ def _build_book_upsert(insert):
             "subtitle": merge.answered(stmt.excluded.subtitle, Book.subtitle),
             "description": _relist_or_longer(bindparam("description"), Book.description, confirmed),
             "summary": _relist_or_longer(bindparam("summary"), Book.summary, confirmed),
+            # The markup twins merge as their stripped columns do, and never
+            # through coalesce: a '' from a thin response group would
+            # overwrite stored markup, which is accepting less.
+            "description_html": _relist_or_longer(
+                bindparam("description_html"), Book.description_html, confirmed
+            ),
+            "summary_html": _relist_or_longer(
+                bindparam("summary_html"), Book.summary_html, confirmed
+            ),
             "publisher": merge.answered(stmt.excluded.publisher, Book.publisher),
             "copyright": merge.answered(stmt.excluded.copyright, Book.copyright),
             "isbn": merge.answered(stmt.excluded.isbn, Book.isbn),

@@ -648,7 +648,8 @@ async def test_a_second_withholding_does_not_erase_the_first(db_session):
 
 _RICH_BOOK = {
     "title": "A Full Title", "subtitle": "A Subtitle", "description": "A long description",
-    "summary": "A summary", "publisher": "A Publisher", "copyright": "(c) 2020",
+    "summary": "A summary", "descriptionHtml": "<p>A long description</p>",
+    "summaryHtml": "<p>A summary</p>", "publisher": "A Publisher", "copyright": "(c) 2020",
     "isbn": "9781234567897", "language": "english", "rating": 4.5,
     "releaseDate": "2020-01-01T00:00:00+00:00", "lengthMinutes": 600,
     "explicit": True, "whisperSync": True, "hasPdf": True,
@@ -670,8 +671,8 @@ _RICH_BOOK = {
 }
 
 _MERGED_COLUMNS = [
-    "title", "subtitle", "description", "summary", "publisher", "copyright",
-    "isbn", "language", "rating", "release_date", "length_minutes", "image",
+    "title", "subtitle", "description", "summary", "description_html", "summary_html",
+    "publisher", "copyright", "isbn", "language", "rating", "release_date", "length_minutes", "image",
     "book_format", "content_type", "content_delivery_type", "episode_number",
     "episode_type", "sku", "sku_group", "is_listenable", "is_buyable", "is_vvab",
     "explicit", "whisper_sync", "has_pdf", "plans",

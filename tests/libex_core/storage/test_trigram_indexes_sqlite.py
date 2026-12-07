@@ -28,7 +28,7 @@ async def test_the_revision_builds_no_index_on_sqlite_and_the_chain_reaches_its_
             stamped = (await connection.execute(text("SELECT version_num FROM libex_core_alembic_version"))).scalar()
     finally:
         await store.close()
-    assert stamped == head == "e4a9c7d25b81"
+    assert stamped == head == "a7c3e91d5b24"
     assert not [n for n in names if n.endswith("_trgm")]
     assert not [n for n in names if "_fold_" in n]
     # Not vacuous: the other indexes are there.

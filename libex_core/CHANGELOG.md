@@ -13,6 +13,16 @@ the first published version. Entries for earlier versions record changes made
 before publication: they are historical record for whoever embeds this package,
 not evidence that anyone consumed a given version at the time it was cut.
 
+## [0.28.0]
+
+This release adds a migration: run `alembic upgrade head`, or the library's upgrade, on any store you already have. It adds three nullable columns and works on SQLite and Postgres. The package gains fields and changes no signature or existing return shape.
+
+### Added
+- **`BookResponse` has `descriptionHtml` and `summaryHtml`, and `SeriesResponse` has `descriptionHtml`.** They hold Audible's short merchandising description, its long publisher description and the series description exactly as sent, markup included, never sanitized, so treat them as untrusted. `description` and `summary` remain the plain text derived from them. `normalize_product` and the series normalizer fill them, and the book and series readers return them.
+- **New storage columns: `books.description_html`, `books.summary_html` and `series.description_html`.** They are `NULL` on a store that already holds records until each record is fetched again. The writer merges them with the longer-wins rule, like their plain twins, so a shorter or empty value never replaces what is stored.
+- **`explicit_nulls` now names `descriptionHtml` and `summaryHtml`** for a book whose description or summary Audible sent as null, as it already did for `description` and `summary`.
+- **Authors get no HTML field.** Audible sends author bios as plain text.
+
 ## [0.27.4]
 
 This release adds a migration for Postgres stores: run `alembic upgrade head` on any store you already have. A SQLite store is not affected; the revision does nothing there. No change to the package's public surface.

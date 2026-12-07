@@ -108,10 +108,11 @@ NORMALIZE_THREAD_THRESHOLD = 100
 # establishes at import that every key below is genuinely read, so neither
 # direction can drift unnoticed.
 #
-# merchandising_summary and publisher_summary are members even though
-# strip_html runs over them. HTML-stripping is not a transformation of the
-# content, only of its markup, and the two copies were measured at 26% of the
-# raw product as pure duplication.
+# merchandising_summary and publisher_summary are members because
+# descriptionHtml and summaryHtml reproduce them verbatim, markup and all;
+# description and summary are derived from those two and add nothing the
+# Html fields do not hold. Carrying them in the blob as well was measured at
+# 26% of the raw product as pure duplication.
 #
 # Deliberately NOT members, and therefore passed through whole alongside the
 # field parsed out of them: rating, product_images, plans, category_ladders,
@@ -672,8 +673,8 @@ def _reproduce(product: dict, key: str) -> Any:
 _NULLABLE_SCALAR_FIELDS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("title", ("title",)),
     ("subtitle", ("subtitle",)),
-    ("merchandising_summary", ("description",)),
-    ("publisher_summary", ("summary",)),
+    ("merchandising_summary", ("description", "descriptionHtml")),
+    ("publisher_summary", ("summary", "summaryHtml")),
     ("publisher_name", ("publisher",)),
     ("copyright", ("copyright",)),
     ("isbn", ("isbn",)),
@@ -835,12 +836,17 @@ def normalize_product(product: dict, region: str) -> dict[str, Any]:
         withheld["product_images"] = _WITHHELD_UNREADABLE
         _log_extras_incident(asin, region, "product_images")
 
+    merch = _text("merchandising_summary")
+    pub = _text("publisher_summary")
+
     book: dict[str, Any] = {
         "asin": asin,
         "title": _reproduce(product, "title"),
         "subtitle": _reproduce(product, "subtitle"),
-        "description": strip_html(_text("merchandising_summary")),
-        "summary": strip_html(_text("publisher_summary")),
+        "description": strip_html(merch),
+        "descriptionHtml": merch,
+        "summary": strip_html(pub),
+        "summaryHtml": pub,
         "region": region,
         "regions": [region],
         "publisher": _reproduce(product, "publisher_name"),
@@ -919,11 +925,9 @@ def normalize_product(product: dict, region: str) -> dict[str, Any]:
         # partly consumed rather than reproduced, so it is not in
         # _REPRODUCED_KEYS and appears in audibleExtras as well.
         "publicationDatetime": product.get("publication_datetime"),
-        # Stored exactly as Audible sent it, markup and all. strip_html keeps
-        # paragraph and line breaks but still drops every tag, so headings,
-        # lists, links and emphasis are lost in the one field whose whole job
-        # is the long description. This field is excluded from the blob, so
-        # this is the only copy of it there is.
+        # Stored exactly as Audible sent it, markup and all, like
+        # descriptionHtml and summaryHtml; there is no stripped twin. This
+        # field is excluded from the blob, so this is the only copy of it.
         "extendedProductDescription": _reproduce(product, "extended_product_description"),
         "productState": _reproduce(product, "product_state"),
         "audibleExtras": extras,

@@ -501,7 +501,7 @@ async def test_cache_hit_serves_the_identical_response_body_a_live_fetch_would(a
 _KEYS_AN_OLDER_ENTRY_LACKS = [
     "numRatings", "numReviews", "publicationName", "publicationDatetime",
     "extendedProductDescription", "productState", "audibleExtras",
-    "extrasWithheld",
+    "extrasWithheld", "descriptionHtml", "summaryHtml",
 ]
 
 

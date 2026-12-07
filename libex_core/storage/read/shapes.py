@@ -164,6 +164,8 @@ def book_to_dict(book: Book, series_positions: dict[str, str | None]) -> dict[st
         "subtitle": book.subtitle,
         "description": book.description,
         "summary": book.summary,
+        "descriptionHtml": book.description_html,
+        "summaryHtml": book.summary_html,
         "region": book.region,
         "regions": [book.region],
         "manualEntry": book.manual_entry_at is not None,

@@ -922,6 +922,19 @@ async def test_get_db_book_returns_correct_asin(async_client):
 
 
 @pytest.mark.asyncio
+async def test_get_db_book_serves_the_stored_html_twins_and_null_when_none_is_stored(async_client):
+    stored = {**MOCK_BOOK, "descriptionHtml": "<p>short <b>html</b></p>", "summaryHtml": "<h2>long</h2>"}
+    with patch("app.api.routes.db.router.get_book_from_db", new_callable=AsyncMock) as mock:
+        mock.return_value = stored
+        served = (await async_client.get("/db/book/B08G9PRS1K")).json()
+        mock.return_value = {**MOCK_BOOK, "descriptionHtml": None, "summaryHtml": None}
+        unset = (await async_client.get("/db/book/B08G9PRS1K")).json()
+    assert (served["descriptionHtml"], served["summaryHtml"]) == ("<p>short <b>html</b></p>", "<h2>long</h2>")
+    assert (served["description"], served["summary"]) == (MOCK_BOOK["description"], MOCK_BOOK["summary"])
+    assert unset["descriptionHtml"] is None and unset["summaryHtml"] is None
+
+
+@pytest.mark.asyncio
 async def test_get_db_book_not_found_returns_404(async_client):
     """Returns 404 when book not in local DB."""
     with patch("app.api.routes.db.router.get_book_from_db", new_callable=AsyncMock) as mock:
@@ -1587,6 +1600,18 @@ async def test_get_db_series_returns_200(async_client):
         mock.return_value = MOCK_SERIES
         response = await async_client.get("/db/series/B00SERIES1")
         assert response.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_get_db_series_serves_the_stored_html_twin_and_null_when_none_is_stored(async_client):
+    with patch("app.api.routes.db.router.get_series_from_db", new_callable=AsyncMock) as mock:
+        mock.return_value = {**MOCK_SERIES, "descriptionHtml": "<p>The <b>Dune</b> Chronicles</p>"}
+        stored = await async_client.get("/db/series/B00SERIES1")
+        mock.return_value = {**MOCK_SERIES, "descriptionHtml": None}
+        unset = await async_client.get("/db/series/B00SERIES1")
+    assert stored.json()["descriptionHtml"] == "<p>The <b>Dune</b> Chronicles</p>"
+    assert stored.json()["description"] == MOCK_SERIES["description"]
+    assert unset.json()["descriptionHtml"] is None
 
 
 @pytest.mark.asyncio

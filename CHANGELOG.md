@@ -10,6 +10,18 @@ contract: new fields, params, and endpoints are additive, and existing
 response shapes are never broken or removed. Expect MINOR bumps for new
 capabilities and PATCH bumps for fixes — MAJOR bumps should be rare.
 
+## [2.8.0]
+
+New response fields, so a MINOR. One database migration, which adds three nullable columns and rewrites nothing, so it is quick. Nothing is removed or renamed, and `description` and `summary` are unchanged.
+
+### Added
+- **Books now carry `descriptionHtml` and `summaryHtml`.** `descriptionHtml` is Audible's short merchandising description and `summaryHtml` is the long publisher description, each exactly as Audible sent it, markup and all. Until now only the plain-text versions were kept, so headings, lists, links and emphasis were lost. `description` and `summary` are still the plain text, with line breaks since 2.7.2. Every route that returns books has the two fields; the Audiobookshelf-format responses do not.
+- **Series now carry `descriptionHtml`.** It is the series description as Audible sent it, beside the plain `description`.
+- **The HTML is passed through untouched, not sanitized.** It is whatever Audible sent, so treat it as untrusted and encode or sanitize it before you render it.
+- **The new fields are `null` until a record is next fetched from Audible.** The HTML was never stored before, so there is nothing to fill existing records from. Once stored, the writer keeps the longer of the old and new text, as it does for the plain fields, so a thinner response later never replaces it.
+- **Authors get no HTML field.** Audible sends author bios as plain text, so there is no markup to keep.
+- **`refresh_corpus` can fill the HTML in.** `--missing-html` re-fetches only the books that have no HTML stored, and `--series-missing-html` does the same for series. The two are mutually exclusive. The first run over a large library is long; later runs are near-zero, apart from a residue that never fills, because Audible no longer returns those books or their summary is empty. The series run's resume cursor is `series:ASIN:region`, and a books cursor is refused there and the other way round.
+
 ## [2.7.3]
 
 No endpoint, parameter or response field changes, and the order of results is unchanged. One database migration, which builds 24 indexes on `books`. I counted this a PATCH: it fixes slow queries and adds no capability.

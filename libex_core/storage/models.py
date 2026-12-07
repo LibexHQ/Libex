@@ -88,6 +88,10 @@ class Book(Base):
     publication_name: Mapped[str | None] = mapped_column(Text, nullable=True)
     publication_datetime: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     extended_product_description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The markup Audible sent for description and summary, kept beside the
+    # stripped text those columns hold. NULL means no answer carried it.
+    description_html: Mapped[str | None] = mapped_column(Text, nullable=True)
+    summary_html: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Text rather than a Postgres ENUM or a varchar(n), and the difference is
     # what happens on a value nobody anticipated. An enum needs ALTER TYPE ADD
     # VALUE before it will accept one, so until that migration ships the whole
@@ -316,6 +320,8 @@ class Series(Base):
     asin: Mapped[str] = mapped_column(String(12), primary_key=True)
     title: Mapped[str] = mapped_column(Text, nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The series description as Audible sent it, markup intact.
+    description_html: Mapped[str | None] = mapped_column(Text, nullable=True)
     region: Mapped[str] = mapped_column(REGION_ENUM, primary_key=True)
     fetched_description: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     last_seeded_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)

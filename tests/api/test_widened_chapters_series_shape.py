@@ -67,7 +67,7 @@ SERIES_BEFORE = {
 }
 
 NEW_CHAPTER_KEYS = ("contentReference", "contentUrl", "audibleExtras", "extrasWithheld")
-NEW_SERIES_KEYS = ("audibleExtras", "extrasWithheld")
+NEW_SERIES_KEYS = ("descriptionHtml", "audibleExtras", "extrasWithheld")
 
 
 @pytest.fixture
@@ -184,7 +184,10 @@ async def test_series_body_keeps_every_pre_existing_key_and_value_and_their_orde
     assert response.status_code == 200
     body = response.json()
     assert _without(body, NEW_SERIES_KEYS) == SERIES_BEFORE
-    assert list(body)[:6] == list(SERIES_BEFORE)
+    assert list(_without(body, NEW_SERIES_KEYS)) == list(SERIES_BEFORE)
+    # The twin is the raw publisher_summary, not the stripped description.
+    assert body["descriptionHtml"] == "<p>Sum &amp; more.</p>"
+    assert body["descriptionHtml"] != body["description"]
 
 
 async def test_series_body_carries_the_new_keys_as_null_when_audible_sent_nothing_extra(client):
@@ -204,6 +207,21 @@ async def test_series_body_surfaces_audible_extras_and_withheld(client):
     assert body["audibleExtras"]["language"] == "english"
     assert body["audibleExtras"]["relationships"] == [{"relationship_type": "series", "asin": SERIES_ASIN}]
     assert body["extrasWithheld"] == {"relationships": {"episode": 1}}
+
+
+async def test_a_cached_series_entry_without_the_html_twin_is_served_with_it_null(client):
+    older_entry = {**SERIES_BEFORE, "audibleExtras": None, "extrasWithheld": None}
+    assert "descriptionHtml" not in older_entry
+    with (
+        patch("app.services.audible.series.audible_get", AsyncMock()) as audible,
+        patch("app.services.audible.series.cache.get", AsyncMock(return_value=older_entry)),
+    ):
+        response = await client.get(f"/series/{SERIES_ASIN}?cache=true")
+    audible.assert_not_called()
+    assert response.status_code == 200
+    body = response.json()
+    assert body["descriptionHtml"] is None
+    assert body["description"] == "Sum &amp; more."
 
 
 # ============================================================

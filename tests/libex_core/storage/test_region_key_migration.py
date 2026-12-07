@@ -24,7 +24,7 @@ from libex_core.storage.upgrade import _config, include_object_for, set_foreign_
 BEFORE = "438dbe70d041"
 AFTER = "a4d91f7c3b26"
 HEAD = "f2b8d6a40c17"
-CHAIN_HEAD = "e4a9c7d25b81"
+CHAIN_HEAD = "a7c3e91d5b24"
 MANUAL_ENTRY = "d3a8f1b65e90"
 BEFORE_MANUAL_ENTRY = "6e1b4c9a2d57"
 
@@ -396,7 +396,9 @@ def _drift(engine):
 
 
 def test_the_migrated_schema_is_the_models_schema(engine):
-    _run(engine, HEAD)
+    # The end of the chain, not the region-key revision: the models carry every
+    # column added since, so only the whole chain can match them.
+    _run(engine, CHAIN_HEAD)
     assert _drift(engine) == []
 
 

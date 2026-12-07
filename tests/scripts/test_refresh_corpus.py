@@ -24,7 +24,6 @@ mirroring scripts/backfill_chapters.py's own tests for the same function.
 """
 
 # Standard library
-import argparse
 import asyncio
 import logging
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -665,8 +664,10 @@ def test_a_cursor_without_a_valid_region_is_refused_not_guessed(text):
 
 
 def test_the_resume_flag_rejects_a_bare_asin_loudly():
-    with pytest.raises(argparse.ArgumentTypeError):
-        refresh_corpus._cursor_arg("B0US00001")
+    with pytest.raises(ValueError):
+        parse_cursor("B0US00001")
+    with pytest.raises(ValueError):
+        parse_cursor("B0US00001", series=True)
 
 
 @pytest.mark.asyncio
@@ -763,13 +764,13 @@ async def test_a_chunk_the_fetch_reports_as_failed_names_its_asins_and_error_typ
 
 @pytest.mark.asyncio
 async def test_a_run_with_a_failed_chunk_exits_2_and_is_not_clean(caplog):
-    async def _failing_chunk(region, asins, run, ramp):
+    async def _failing_chunk(region, asins, run, ramp, series=False):
         run.chunks_done += 1
         run.chunks_failed += 1
 
     pages = iter([[("B000000001", "us")], []])
 
-    async def _read(session, cursor, size):
+    async def _read(session, cursor, size, mode):
         return next(pages)
 
     session_cm = MagicMock()
@@ -795,3 +796,327 @@ async def test_a_run_with_a_failed_chunk_exits_2_and_is_not_clean(caplog):
     assert code == 2
     assert stopped.clean_exit is False
     assert stopped.chunks_failed == 1
+
+
+# ============================================================
+# Modes: --missing-html and --series-missing-html
+# ============================================================
+
+def _stored_books():
+    """Rows chosen so each side of the missing-HTML predicate is the only
+    reason one of them is selected, and each excluded shape is present."""
+    from datetime import datetime, timezone
+    from libex_core.storage.models import Book
+
+    stamp = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    def book(asin, region="us", **kw):
+        return Book(
+            asin=asin, region=region, title="T", created_at=stamp, updated_at=stamp,
+            explicit=False, whisper_sync=False, has_pdf=False, is_listenable=True,
+            is_buyable=True, is_vvab=False, **kw,
+        )
+
+    return [
+        book("B0DESCONLY", description="d"),                                   # selected: description side
+        book("B0SUMONLY1", summary="s"),                                       # selected: summary side
+        book("B0BOTHMISS", description="d", summary="s"),                      # selected
+        book("B0FILLED01", description="d", summary="s",
+             description_html="<p>d</p>", summary_html="<p>s</p>"),            # excluded
+        book("B0HALFFILL", description="d", summary="s",
+             description_html="<p>d</p>"),                                     # selected: summary still missing
+        book("B0NOTEXT01"),                                                    # excluded: nothing to twin
+        book("B0EMPTYHTM", description="d", description_html=""),             # excluded: answered, empty
+        book("B0DESCONLY", region="uk", description="d"),                      # selected: same asin, other region
+    ]
+
+
+def _stored_series():
+    from datetime import datetime, timezone
+    from libex_core.storage.models import Series
+
+    stamp = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    def series(asin, region="us", **kw):
+        return Series(asin=asin, region=region, title="S", created_at=stamp, updated_at=stamp, **kw)
+
+    return [
+        series("B0SERMISS1", description="d"),                                 # selected
+        series("B0SERFILL1", description="d", description_html="<p>d</p>"),    # excluded
+        series("B0SERNONE1"),                                                  # excluded: no description
+        series("B0SERMISS2", region="de", description="d"),                    # selected
+    ]
+
+
+@pytest.fixture
+async def seeded(tmp_path):
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from libex_core.storage.store import LocalStore
+
+    url = f"sqlite+aiosqlite:///{tmp_path / 'refresh.db'}"
+    store = LocalStore(url)
+    await store.upgrade()
+    await store.close()
+    engine = create_async_engine(url)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with factory() as session:
+        session.add_all(_stored_books() + _stored_series())
+        await session.commit()
+    async with factory() as session:
+        yield session
+    await engine.dispose()
+
+
+MISSING_BOOKS = [("B0BOTHMISS", "us"), ("B0DESCONLY", "uk"), ("B0DESCONLY", "us"),
+                 ("B0HALFFILL", "us"), ("B0SUMONLY1", "us")]
+ALL_BOOKS = sorted((b.asin, b.region) for b in _stored_books())
+MISSING_SERIES = [("B0SERMISS1", "us"), ("B0SERMISS2", "de")]
+
+
+async def _walk(session, mode, size):
+    """Every page of a walk, following the cursor the way _run does."""
+    pages, cursor = [], None
+    while True:
+        rows = await _read_page(session, cursor, size, mode)
+        if not rows:
+            return pages
+        pages.append(rows)
+        cursor = rows[-1]
+
+
+async def test_a_missing_html_page_holds_only_rows_missing_html(seeded):
+    rows = await _read_page(seeded, None, 100, refresh_corpus.MODE_MISSING_HTML)
+    assert rows == MISSING_BOOKS
+    for filled in ("B0FILLED01", "B0NOTEXT01", "B0EMPTYHTM"):
+        assert filled not in {asin for asin, _ in rows}
+
+
+async def test_the_default_walk_still_returns_every_book(seeded):
+    assert await _read_page(seeded, None, 100) == ALL_BOOKS
+    assert await _read_page(seeded, None, 100, refresh_corpus.MODE_ALL) == ALL_BOOKS
+
+
+async def test_a_filtered_walk_continues_across_a_page_boundary_without_skip_or_repeat(seeded):
+    pages = await _walk(seeded, refresh_corpus.MODE_MISSING_HTML, 2)
+    assert [len(p) for p in pages] == [2, 2, 1]
+    assert [row for page in pages for row in page] == MISSING_BOOKS
+
+
+async def test_the_cursor_is_applied_inside_the_filter(seeded):
+    # B0DESCONLY:us is selected, B0FILLED01 is not: the page after the first
+    # keeps filtering, it does not fall back to the plain keyset.
+    rows = await _read_page(seeded, ("B0DESCONLY", "us"), 100, refresh_corpus.MODE_MISSING_HTML)
+    assert rows == [("B0HALFFILL", "us"), ("B0SUMONLY1", "us")]
+
+
+async def test_the_remaining_count_matches_the_predicate_and_the_cursor(seeded):
+    assert await refresh_corpus._remaining_books(seeded, None, refresh_corpus.MODE_MISSING_HTML) == len(MISSING_BOOKS)
+    assert await refresh_corpus._remaining_books(
+        seeded, ("B0DESCONLY", "us"), refresh_corpus.MODE_MISSING_HTML) == 2
+    assert await refresh_corpus._remaining_books(seeded, None) == len(ALL_BOOKS)
+
+
+async def test_the_series_walk_reads_the_series_table_and_filters_it(seeded):
+    rows = await _read_page(seeded, None, 100, refresh_corpus.MODE_SERIES)
+    assert rows == MISSING_SERIES
+    assert await refresh_corpus._remaining_books(seeded, None, refresh_corpus.MODE_SERIES) == 2
+    assert await refresh_corpus._remaining_books(
+        seeded, ("B0SERMISS1", "us"), refresh_corpus.MODE_SERIES) == 1
+    pages = await _walk(seeded, refresh_corpus.MODE_SERIES, 1)
+    assert [row for page in pages for row in page] == MISSING_SERIES
+
+
+@pytest.mark.parametrize("keep, drop", [
+    ("description.is_not(None) & Book.description_html.is_(None)", "summary"),
+    ("summary.is_not(None) & Book.summary_html.is_(None)", "description"),
+])
+def test_each_side_of_the_missing_html_predicate_selects_on_its_own(keep, drop):
+    from sqlalchemy.dialects import postgresql
+
+    sql = str(refresh_corpus._books_missing_html().compile(dialect=postgresql.dialect()))
+    assert f"books.{drop} IS NOT NULL AND books.{drop}_html IS NULL" in sql
+    assert " OR " in sql
+
+
+@pytest.mark.asyncio
+async def test_a_series_chunk_fetches_one_series_uncached_and_counts_it():
+    run = _Run(None)
+    ramp = MagicMock()
+    ramp.record = AsyncMock()
+    fetched = AsyncMock(return_value={"asin": "B0SERMISS1"})
+    books = AsyncMock()
+
+    session = MagicMock()
+    session_cm = MagicMock()
+    session_cm.__aenter__ = AsyncMock(return_value=session)
+    session_cm.__aexit__ = AsyncMock(return_value=False)
+    with patch.object(refresh_corpus, "AsyncSessionFactory", return_value=session_cm), \
+         patch.object(refresh_corpus.series_service, "get_series", fetched), \
+         patch.object(refresh_corpus.books_service, "get_books_by_asins", books):
+        await refresh_corpus._refresh_chunk("us", ["B0SERMISS1"], run, ramp, series=True)
+
+    fetched.assert_awaited_once_with("B0SERMISS1", "us", session, use_cache=False)
+    books.assert_not_called()
+    assert run.books_refreshed == 1 and run.chunks_failed == 0
+
+
+@pytest.mark.asyncio
+async def test_a_book_chunk_still_goes_through_get_books_by_asins_not_the_series_fetch():
+    run = _Run(None)
+    ramp = MagicMock()
+    ramp.record = AsyncMock()
+    series = AsyncMock()
+    books = AsyncMock(return_value=[MagicMock(), MagicMock()])
+
+    session_cm = MagicMock()
+    session_cm.__aenter__ = AsyncMock(return_value=MagicMock())
+    session_cm.__aexit__ = AsyncMock(return_value=False)
+    with patch.object(refresh_corpus, "AsyncSessionFactory", return_value=session_cm), \
+         patch.object(refresh_corpus.series_service, "get_series", series), \
+         patch.object(refresh_corpus.books_service, "get_books_by_asins", books):
+        await refresh_corpus._refresh_chunk("us", ["B0A000001", "B0A000002"], run, ramp)
+
+    series.assert_not_called()
+    assert books.await_args.kwargs == {"use_cache": False}
+    assert run.books_refreshed == 2
+
+
+@pytest.mark.asyncio
+async def test_a_failed_series_fetch_is_a_failed_chunk_not_a_refresh():
+    run = _Run(None)
+    ramp = MagicMock()
+    ramp.record = AsyncMock()
+
+    session_cm = MagicMock()
+    session_cm.__aenter__ = AsyncMock(return_value=MagicMock())
+    session_cm.__aexit__ = AsyncMock(return_value=False)
+    with patch.object(refresh_corpus, "AsyncSessionFactory", return_value=session_cm), \
+         patch.object(refresh_corpus.series_service, "get_series", AsyncMock(side_effect=RuntimeError("down"))):
+        await refresh_corpus._refresh_chunk("us", ["B0SERMISS1"], run, ramp, series=True)
+
+    assert run.chunks_failed == 1 and run.books_refreshed == 0
+
+
+@pytest.mark.asyncio
+async def test_the_observer_wraps_the_series_fetch_as_well_as_the_books_fetch(monkeypatch):
+    async def _fake(region, path, params=None, extra_headers=None):
+        raise RuntimeError("Audible unavailable")
+
+    monkeypatch.setattr(refresh_corpus.books_service, "audible_get", _fake)
+    monkeypatch.setattr(refresh_corpus.series_service, "audible_get", _fake)
+    refresh_corpus._install_audible_observer()
+
+    record: dict = {}
+    token = refresh_corpus._chunk_observation.set(record)
+    try:
+        with pytest.raises(RuntimeError):
+            await refresh_corpus.series_service.audible_get("us", "/1.0/catalog/products/B0SERMISS1")
+    finally:
+        refresh_corpus._chunk_observation.reset(token)
+
+    assert record["failed"] is True and record["error_type"] == "RuntimeError"
+
+
+def test_a_series_cursor_round_trips_and_carries_its_prefix():
+    text = format_cursor(("B0SERMISS1", "de"), series=True)
+    assert text == "series:B0SERMISS1:de"
+    assert parse_cursor(text, series=True) == ("B0SERMISS1", "de")
+    assert format_cursor(None, series=True) == "(start)"
+
+
+@pytest.mark.parametrize("text", ["B0SERMISS1:de", "B0SERMISS1", "series:B0SERMISS1", "series::de", "series:B0SERMISS1:xx", ""])
+def test_the_series_walk_refuses_a_cursor_that_is_not_its_own(text):
+    with pytest.raises(ValueError):
+        parse_cursor(text, series=True)
+
+
+def test_the_books_walks_refuse_a_series_cursor():
+    with pytest.raises(ValueError):
+        parse_cursor("series:B0SERMISS1:de")
+
+
+async def _run_main(monkeypatch, *argv):
+    """Runs main() with the work stubbed out; returns what it would have run."""
+    import sys
+
+    ran = {}
+
+    def fake_run(coro_or_none):
+        return 0
+
+    monkeypatch.setattr(sys, "argv", ["refresh_corpus.py", *argv])
+    monkeypatch.delenv("REFRESH_RESUME_FROM", raising=False)
+    monkeypatch.setattr(refresh_corpus, "setup_logging", lambda: None)
+    monkeypatch.setattr(refresh_corpus, "_run", lambda cursor, mode=None: ran.update(run=(cursor, mode)) or "run")
+    monkeypatch.setattr(refresh_corpus, "_dry_run", lambda cursor, pages, mode=None: ran.update(dry=(cursor, pages, mode)) or "dry")
+    monkeypatch.setattr(refresh_corpus.asyncio, "run", fake_run)
+    refresh_corpus.main()
+    return ran
+
+
+async def test_main_hands_the_mode_and_a_parsed_cursor_to_the_run(monkeypatch):
+    assert await _run_main(monkeypatch) == {"run": (None, refresh_corpus.MODE_ALL)}
+    assert await _run_main(monkeypatch, "--missing-html", "--resume-from", "B0A000001:uk") == {
+        "run": (("B0A000001", "uk"), refresh_corpus.MODE_MISSING_HTML)}
+    assert await _run_main(monkeypatch, "--series-missing-html", "--resume-from", "series:B0A000001:uk") == {
+        "run": (("B0A000001", "uk"), refresh_corpus.MODE_SERIES)}
+    assert await _run_main(monkeypatch, "--series-missing-html", "--dry-run") == {
+        "dry": (None, 2, refresh_corpus.MODE_SERIES)}
+
+
+@pytest.mark.parametrize("argv", [
+    ("--series-missing-html", "--resume-from", "B0A000001:uk"),
+    ("--missing-html", "--resume-from", "series:B0A000001:uk"),
+    ("--resume-from", "series:B0A000001:uk"),
+    ("--series-missing-html", "--resume-from", "B0A000001"),
+    ("--missing-html", "--resume-from", "B0A000001"),
+])
+async def test_main_refuses_a_cursor_from_the_other_walk_before_running_anything(monkeypatch, argv):
+    with pytest.raises(SystemExit) as stopped:
+        await _run_main(monkeypatch, *argv)
+    assert stopped.value.code == 2
+
+
+async def test_the_two_mode_flags_are_mutually_exclusive(monkeypatch):
+    with pytest.raises(SystemExit) as stopped:
+        await _run_main(monkeypatch, "--missing-html", "--series-missing-html")
+    assert stopped.value.code == 2
+
+
+@pytest.mark.asyncio
+async def test_a_series_run_walks_in_chunks_of_one_and_logs_a_series_cursor(caplog):
+    chunks, modes = [], []
+    pages = iter([[("B0SERMISS1", "us"), ("B0SERMISS2", "de"), ("B0SERMISS3", "us")], []])
+
+    async def _chunk(region, asins, run, ramp, series=False):
+        chunks.append((region, list(asins), series))
+        run.chunks_done += 1
+        run.books_refreshed += len(asins)
+
+    async def _read(session, cursor, size, mode):
+        modes.append(mode)
+        return next(pages)
+
+    session_cm = MagicMock()
+    session_cm.__aenter__ = AsyncMock(return_value=MagicMock())
+    session_cm.__aexit__ = AsyncMock(return_value=False)
+    with patch.object(refresh_corpus, "_verify_dedicated_proxy"), \
+         patch.object(refresh_corpus, "_verify_backlog_headroom"), \
+         patch.object(refresh_corpus, "_raise_process_limits"), \
+         patch.object(refresh_corpus, "_install_audible_observer"), \
+         patch.object(refresh_corpus, "_install_persist_shed_observer"), \
+         patch.object(refresh_corpus.signal, "signal"), \
+         patch.object(refresh_corpus, "AsyncSessionFactory", return_value=session_cm), \
+         patch.object(refresh_corpus, "_remaining_books", AsyncMock(return_value=3)), \
+         patch.object(refresh_corpus, "_read_page", _read), \
+         patch.object(refresh_corpus, "_refresh_chunk", _chunk), \
+         patch.object(refresh_corpus, "_wait_for_backlog", AsyncMock()), \
+         patch.object(refresh_corpus, "_drain_persist_queue", AsyncMock(return_value=True)), \
+         patch.object(refresh_corpus, "engine", MagicMock(dispose=AsyncMock())), \
+         caplog.at_level(logging.INFO, logger="libex"):
+        code = await refresh_corpus._run(None, refresh_corpus.MODE_SERIES)
+
+    assert code == 0
+    assert sorted(chunks) == [("de", ["B0SERMISS2"], True), ("us", ["B0SERMISS1"], True), ("us", ["B0SERMISS3"], True)]
+    assert set(modes) == {refresh_corpus.MODE_SERIES}
+    assert "RESUME CURSOR: series:B0SERMISS3:us" in [r.getMessage() for r in caplog.records]

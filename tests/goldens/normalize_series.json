@@ -1,4 +1,4 @@
 {
- "full_us": "{\"asin\": \"B0SERIES01\", \"name\": \"A Series\", \"description\": \"Sum &amp; more.\", \"region\": \"us\", \"position\": null, \"updatedAt\": null}",
- "empty_jp": "{\"asin\": null, \"name\": null, \"description\": null, \"region\": \"jp\", \"position\": null, \"updatedAt\": null}"
+ "full_us": "{\"asin\": \"B0SERIES01\", \"name\": \"A Series\", \"description\": \"Sum &amp; more.\", \"descriptionHtml\": \"<p>Sum &amp; more.</p>\", \"region\": \"us\", \"position\": null, \"updatedAt\": null}",
+ "empty_jp": "{\"asin\": null, \"name\": null, \"description\": null, \"descriptionHtml\": null, \"region\": \"jp\", \"position\": null, \"updatedAt\": null}"
 }

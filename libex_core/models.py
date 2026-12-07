@@ -173,7 +173,27 @@ class BookResponse(BaseModel):
     title: str | None = None
     subtitle: str | None = None
     description: str | None = None
+    descriptionHtml: str | None = Field(
+        default=None,
+        description=(
+            "The short merchandising description as Audible sent it, HTML "
+            "exactly as sent, neither validated nor rewritten. description "
+            "is derived from it with the markup removed. Treat it as "
+            "untrusted input and encode or sanitize it on output. Null "
+            "until the record is next fetched from Audible."
+        ),
+    )
     summary: str | None = None
+    summaryHtml: str | None = Field(
+        default=None,
+        description=(
+            "The long publisher description as Audible sent it, HTML "
+            "exactly as sent, neither validated nor rewritten. summary is "
+            "derived from it with the markup removed. Treat it as "
+            "untrusted input and encode or sanitize it on output. Null "
+            "until the record is next fetched from Audible."
+        ),
+    )
     region: str
     regions: list[str] = Field(default_factory=list)
     publisher: str | None = None
@@ -586,6 +606,16 @@ class SeriesResponse(BaseModel):
     asin: str
     name: str | None = None
     description: str | None = None
+    descriptionHtml: str | None = Field(
+        default=None,
+        description=(
+            "The series description as Audible sent it, HTML exactly as "
+            "sent, neither validated nor rewritten. description is derived "
+            "from it with the markup removed. Treat it as untrusted input "
+            "and encode or sanitize it on output. Null until the record is "
+            "next fetched from Audible."
+        ),
+    )
     region: str
     position: str | None = None
     updatedAt: str | None = None

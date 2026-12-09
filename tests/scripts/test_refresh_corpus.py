@@ -668,7 +668,7 @@ def test_the_resume_flag_rejects_a_bare_asin_loudly():
     with pytest.raises(ValueError):
         parse_cursor("B0US00001")
     with pytest.raises(ValueError):
-        parse_cursor("B0US00001", series=True)
+        parse_cursor("B0US00001", refresh_corpus._WALKS[refresh_corpus.MODE_SERIES])
 
 
 @pytest.mark.asyncio
@@ -765,7 +765,7 @@ async def test_a_chunk_the_fetch_reports_as_failed_names_its_asins_and_error_typ
 
 @pytest.mark.asyncio
 async def test_a_run_with_a_failed_chunk_exits_2_and_is_not_clean(caplog):
-    async def _failing_chunk(region, asins, run, ramp, series=False):
+    async def _failing_chunk(region, asins, run, ramp, walk=None):
         run.chunks_done += 1
         run.chunks_failed += 1
 
@@ -954,7 +954,7 @@ async def test_a_series_chunk_fetches_one_series_uncached_and_counts_it():
     with patch.object(refresh_corpus, "AsyncSessionFactory", return_value=session_cm), \
          patch.object(refresh_corpus.series_service, "get_series", fetched), \
          patch.object(refresh_corpus.books_service, "get_books_by_asins", books):
-        await refresh_corpus._refresh_chunk("us", ["B0SERMISS1"], run, ramp, series=True)
+        await refresh_corpus._refresh_chunk("us", ["B0SERMISS1"], run, ramp, refresh_corpus._WALKS[refresh_corpus.MODE_SERIES])
 
     fetched.assert_awaited_once_with("B0SERMISS1", "us", session, use_cache=False)
     books.assert_not_called()
@@ -993,7 +993,7 @@ async def test_a_failed_series_fetch_is_a_failed_chunk_not_a_refresh():
     session_cm.__aexit__ = AsyncMock(return_value=False)
     with patch.object(refresh_corpus, "AsyncSessionFactory", return_value=session_cm), \
          patch.object(refresh_corpus.series_service, "get_series", AsyncMock(side_effect=RuntimeError("down"))):
-        await refresh_corpus._refresh_chunk("us", ["B0SERMISS1"], run, ramp, series=True)
+        await refresh_corpus._refresh_chunk("us", ["B0SERMISS1"], run, ramp, refresh_corpus._WALKS[refresh_corpus.MODE_SERIES])
 
     assert run.chunks_failed == 1 and run.books_refreshed == 0
 
@@ -1008,7 +1008,7 @@ async def _series_chunk_with(exc, caplog):
     with patch.object(refresh_corpus, "AsyncSessionFactory", return_value=session_cm), \
          patch.object(refresh_corpus.series_service, "get_series", AsyncMock(side_effect=exc)), \
          caplog.at_level(logging.DEBUG, logger="libex"):
-        await refresh_corpus._refresh_chunk("de", ["B0SERMISS1"], run, ramp, series=True)
+        await refresh_corpus._refresh_chunk("de", ["B0SERMISS1"], run, ramp, refresh_corpus._WALKS[refresh_corpus.MODE_SERIES])
     return run
 
 
@@ -1056,16 +1056,16 @@ async def test_the_observer_wraps_the_series_fetch_as_well_as_the_books_fetch(mo
 
 
 def test_a_series_cursor_round_trips_and_carries_its_prefix():
-    text = format_cursor(("B0SERMISS1", "de"), series=True)
+    text = format_cursor(("B0SERMISS1", "de"), refresh_corpus._WALKS[refresh_corpus.MODE_SERIES])
     assert text == "series:B0SERMISS1:de"
-    assert parse_cursor(text, series=True) == ("B0SERMISS1", "de")
-    assert format_cursor(None, series=True) == "(start)"
+    assert parse_cursor(text, refresh_corpus._WALKS[refresh_corpus.MODE_SERIES]) == ("B0SERMISS1", "de")
+    assert format_cursor(None, refresh_corpus._WALKS[refresh_corpus.MODE_SERIES]) == "(start)"
 
 
 @pytest.mark.parametrize("text", ["B0SERMISS1:de", "B0SERMISS1", "series:B0SERMISS1", "series::de", "series:B0SERMISS1:xx", ""])
 def test_the_series_walk_refuses_a_cursor_that_is_not_its_own(text):
     with pytest.raises(ValueError):
-        parse_cursor(text, series=True)
+        parse_cursor(text, refresh_corpus._WALKS[refresh_corpus.MODE_SERIES])
 
 
 def test_the_books_walks_refuse_a_series_cursor():
@@ -1126,8 +1126,8 @@ async def test_a_series_run_walks_in_chunks_of_one_and_logs_a_series_cursor(capl
     chunks, modes = [], []
     pages = iter([[("B0SERMISS1", "us"), ("B0SERMISS2", "de"), ("B0SERMISS3", "us")], []])
 
-    async def _chunk(region, asins, run, ramp, series=False):
-        chunks.append((region, list(asins), series))
+    async def _chunk(region, asins, run, ramp, walk=None):
+        chunks.append((region, list(asins), walk is refresh_corpus._WALKS[refresh_corpus.MODE_SERIES]))
         run.chunks_done += 1
         run.books_refreshed += len(asins)
 

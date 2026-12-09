@@ -1752,3 +1752,26 @@ def test_the_hosted_writers_stamp_nothing_unless_asked():
 
     for mock in (books, series, authors, track):
         assert mock.await_args.kwargs["confirm"] is False
+
+
+@pytest.mark.parametrize("name", [None, "", "   "])
+def test_an_author_profile_with_no_usable_name_writes_nothing_and_does_not_raise(name):
+    from app.services.db import writer
+
+    session = AsyncMock()
+    with patch.object(writer._entities, "write_author_profile", new=AsyncMock()) as authors:
+        asyncio.run(writer.upsert_author_profile(
+            session, {"asin": "B0AUTHOR01", "name": name, "region": "us"}
+        ))
+    authors.assert_not_awaited()
+
+
+def test_an_author_profile_with_a_name_is_still_written():
+    from app.services.db import writer
+
+    session = AsyncMock()
+    with patch.object(writer._entities, "write_author_profile", new=AsyncMock()) as authors:
+        asyncio.run(writer.upsert_author_profile(
+            session, {"asin": "B0AUTHOR01", "name": " A ", "region": "us"}
+        ))
+    authors.assert_awaited_once()

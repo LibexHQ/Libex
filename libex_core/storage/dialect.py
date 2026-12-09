@@ -50,6 +50,7 @@ WRITE_OPTION = "libex_sqlite_write"
 
 JSON_CONTAINS = "libex_json_contains"
 JSON_MERGE = "libex_json_merge"
+JSON_NAMES_UNION = "libex_json_names_union"
 
 
 class SQLiteTooOld(RuntimeError):
@@ -227,12 +228,40 @@ def sqlite_json_merge(existing: str | bytes | None, new: str | bytes | None) -> 
     return _dump((left if isinstance(left, list) else [left]) + (right if isinstance(right, list) else [right]))
 
 
+def _element_key(element: Any) -> Any:
+    """What names an element: its `name`, else the element itself as text."""
+    if isinstance(element, dict) and element.get("name") is not None:
+        return element["name"]
+    return json.dumps(element, sort_keys=True)
+
+
+def sqlite_json_names_union(existing: str | bytes | None, new: str | bytes | None) -> str | None:
+    """The SQLite spelling of `libex_core.storage.merge.names_union`.
+
+    Incoming first, then the stored elements whose name the incoming list does
+    not carry. An incoming NULL or non-array leaves the stored value as it is;
+    a stored NULL, non-array or empty list yields the incoming; an incoming
+    empty list over a non-empty stored one leaves the stored value.
+    """
+    incoming = _load(new) if new is not None else None
+    if not isinstance(incoming, list):
+        return existing
+    stored = _load(existing) if existing is not None else None
+    if not isinstance(stored, list) or not stored:
+        return _dump(incoming)
+    if not incoming:
+        return existing
+    named = {_element_key(e) for e in incoming}
+    return _dump(incoming + [e for e in stored if _element_key(e) not in named])
+
+
 # (name, argument count, function). All are deterministic, which lets SQLite
 # use them inside indexes and lets its planner fold them.
 SQLITE_FUNCTIONS: tuple[tuple[str, int, Callable[..., Any]], ...] = (
     ("lower", 1, sqlite_lower),
     (JSON_CONTAINS, 2, sqlite_json_contains),
     (JSON_MERGE, 2, sqlite_json_merge),
+    (JSON_NAMES_UNION, 2, sqlite_json_names_union),
 )
 
 

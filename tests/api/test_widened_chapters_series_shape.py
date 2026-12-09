@@ -67,7 +67,10 @@ SERIES_BEFORE = {
 }
 
 NEW_CHAPTER_KEYS = ("contentReference", "contentUrl", "audibleExtras", "extrasWithheld")
-NEW_SERIES_KEYS = ("descriptionHtml", "audibleExtras", "extrasWithheld")
+NEW_SERIES_KEYS = (
+    "descriptionHtml", "audibleExtras", "extrasWithheld",
+    "authors", "narrators", "genres", "rating", "numRatings", "numReviews",
+)
 
 
 @pytest.fixture

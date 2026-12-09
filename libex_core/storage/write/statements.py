@@ -104,12 +104,21 @@ def _build_series_upsert(insert):
         region=bindparam("region"),
         is_primary=_first_of_its_asin(Series),
         fetched_description=bindparam("fetched_description"),
+        # none_as_null, so a series a book merely names binds SQL NULL.
+        profile_authors=merge.json_bind("authors"),
+        narrators=merge.json_bind("narrators"),
+        genres=merge.json_bind("genres"),
+        rating=bindparam("rating"),
+        num_ratings=bindparam("num_ratings"),
+        num_reviews=bindparam("num_reviews"),
         # none_as_null so an absent blob binds SQL NULL rather than the JSON
         # null scalar, which the NULL arms of extras_union could not tell
         # from a real answer. Same binding the books upsert uses.
         audible_extras=merge.json_bind("audible_extras"),
         extras_withheld=merge.json_bind("extras_withheld"),
         confirmed_at=confirmed,
+        # The same stamp: set only by a profile fetch of the series itself.
+        profile_checked_at=confirmed,
         created_at=bindparam("created_at"),
         updated_at=bindparam("updated_at"),
     )
@@ -127,6 +136,15 @@ def _build_series_upsert(insert):
                 bindparam("description_html"), Series.description_html
             ),
             "fetched_description": Series.fetched_description | stmt.excluded.fetched_description,
+            # names_union carries the rule: NULL or [] never clears, and a
+            # stored name the incoming list lacks is kept.
+            "authors": merge.names_union(stmt.excluded.authors, Series.profile_authors),
+            "narrators": merge.names_union(stmt.excluded.narrators, Series.narrators),
+            "genres": merge.names_union(stmt.excluded.genres, Series.genres),
+            "rating": merge.coalesce(stmt.excluded.rating, Series.rating),
+            "num_ratings": merge.coalesce(stmt.excluded.num_ratings, Series.num_ratings),
+            "num_reviews": merge.coalesce(stmt.excluded.num_reviews, Series.num_reviews),
+            "profile_checked_at": merge.latest(confirmed, Series.profile_checked_at),
             # Merged exactly as a book's are; extras_union carries why. A
             # series that arrives through a book's relationships binds both
             # as NULL and leaves what a profile fetch stored untouched.

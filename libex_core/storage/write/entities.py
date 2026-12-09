@@ -381,6 +381,7 @@ async def write_author_profile(
         image=data.get("image"),
         fetched_description=True,
         confirmed_at=confirmed,
+        profile_checked_at=confirmed,
         created_at=utc_now(),
         updated_at=utc_now(),
     ).on_conflict_do_update(
@@ -396,6 +397,7 @@ async def write_author_profile(
             "image": merge.answered(data.get("image"), Author.image),
             "fetched_description": True,
             "confirmed_at": merge.latest(confirmed, Author.confirmed_at),
+            "profile_checked_at": merge.latest(confirmed, Author.profile_checked_at),
             "updated_at": utc_now(),
         },
     ).returning(Author.id)

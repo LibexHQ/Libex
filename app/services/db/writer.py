@@ -287,7 +287,7 @@ async def upsert_author_profile(
     confirm stamps the author as confirmed by Audible, for a profile fetch.
     """
     asin = data.get("asin")
-    name = data.get("name", "").strip()
+    name = (data.get("name") or "").strip()
     region = data.get("region")
 
     if not name or not region:

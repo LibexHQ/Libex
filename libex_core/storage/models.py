@@ -261,6 +261,10 @@ class Author(Base):
     last_seeded_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     # When Audible last confirmed this record. NULL means never confirmed.
     confirmed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    # When the author's own profile was last fetched from Audible. NULL means
+    # never fetched, which a NULL description cannot tell from "Audible has
+    # none". Internal; never served.
+    profile_checked_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         UTCDateTime(),
         default=lambda: datetime.now(timezone.utc),
@@ -289,6 +293,17 @@ class Author(Base):
         UniqueConstraint("asin", "region", "name", name="authors_asin_region_name_unique"),
         Index("authors_asin_region_name_index", "asin", "region", "name"),
         Index("authors_region_name_index", "region", "name"),
+        # The author refresh walk: distinct (asin, region) where the stamp is
+        # NULL or older than the cutoff. The cutoff moves, so the stamp leads
+        # a plain index rather than being a partial predicate.
+        Index(
+            "ix_authors_profile_check",
+            "profile_checked_at",
+            "asin",
+            "region",
+            postgresql_where=text("asin IS NOT NULL"),
+            sqlite_where=text("asin IS NOT NULL"),
+        ),
         # Partial unique index: at most one null-asin row per (name, region).
         # Postgres treats NULLs as distinct in a plain unique constraint, so
         # this can't be a UniqueConstraint — it has to be a filtered index.
@@ -339,6 +354,20 @@ class Series(Base):
     # columns landed.
     audible_extras: Mapped[dict | None] = mapped_column(JSONDocument, nullable=True)
     extras_withheld: Mapped[dict | None] = mapped_column(JSONDocument, nullable=True)
+    # The series' own contributors, genres and ratings as its profile carried
+    # them. NULL means no profile fetch has answered; names_union carries the
+    # list merge.
+    # The column is `authors`; the attribute is not, because `authors` is
+    # already the relationship through series_author.
+    profile_authors: Mapped[list | None] = mapped_column("authors", JSONDocument, nullable=True)
+    narrators: Mapped[list | None] = mapped_column(JSONDocument, nullable=True)
+    genres: Mapped[list | None] = mapped_column(JSONDocument, nullable=True)
+    rating: Mapped[float | None] = mapped_column(Double, nullable=True)
+    num_ratings: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    num_reviews: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # When the series' own record was last fetched from Audible. NULL means
+    # never fetched. Internal; never served.
+    profile_checked_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         UTCDateTime(),
         default=lambda: datetime.now(timezone.utc),
@@ -364,6 +393,15 @@ class Series(Base):
         # Region-scoped series count. The primary key leads with asin, so a
         # region-only filter needs its own index.
         Index("series_region_index", "region"),
+        # The series refresh walk: keyset over (asin, region) of the series
+        # never fetched. Shrinks as the walk proceeds.
+        Index(
+            "ix_series_unfetched",
+            "asin",
+            "region",
+            postgresql_where=text("profile_checked_at IS NULL"),
+            sqlite_where=text("profile_checked_at IS NULL"),
+        ),
     )
 
     def __repr__(self) -> str:

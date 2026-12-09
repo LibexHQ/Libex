@@ -14,13 +14,13 @@ pieces Postgres has and SQLite lacks are swapped for their equivalents (see
 """
 
 # Third party
-from sqlalchemy import JSON, bindparam, case, cast, func
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import JSON, Text, bindparam, case, cast, column, exists, func, select
+from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by
 from sqlalchemy.sql import ColumnElement
 from sqlalchemy.types import Boolean
 
 # Local
-from libex_core.storage.dialect import JSON_CONTAINS, JSON_MERGE, DialectVariant
+from libex_core.storage.dialect import JSON_CONTAINS, JSON_MERGE, JSON_NAMES_UNION, DialectVariant
 from libex_core.storage.types import JSONDocument, UTCDateTime
 
 # Every character Unicode gives the White_Space property, for the trim's
@@ -264,6 +264,60 @@ def extras_union(new_value, existing_col):
         (contains, existing_col),
         else_=merged,
     )
+
+
+def _json_length(value):
+    """Array length of a jsonb value, 0 for NULL or anything not an array."""
+    return func.jsonb_array_length(
+        case((func.jsonb_typeof(value) == "array", value), else_=func.jsonb_build_array())
+    )
+
+
+def names_union(new_value, existing_col):
+    """
+    Merges two lists of named elements (authors, narrators, genres) so a later
+    answer can reorder and add but never drop a name that is stored.
+
+    An incoming NULL, or an empty list over a stored one, leaves the stored
+    value alone. Otherwise the result is the incoming list followed by every
+    stored element whose name the incoming list does not carry. When the
+    incoming list carries every stored name nothing is appended, so it simply
+    wins, order and additions included. A stored NULL, empty or non-array value
+    yields the incoming list, so an empty answer over NULL is recorded as empty:
+    the profile was fetched and Audible listed none.
+
+    Names are compared exactly as stored (the `name` key); an element with no
+    name is matched on the whole element.
+
+    The trade-off, accepted: a contributor Audible genuinely removes stays
+    pinned, because Libex cannot tell a removal from a thinner answer and less
+    data is never accepted. A length-only comparison was rejected: it would let
+    one swapped name pass for a superset.
+    """
+    def key(element):
+        return func.coalesce(element.op("->>")("name"), cast(element, Text))
+
+    # render_derived names the ordinality column: without it Postgres has
+    # none to order by.
+    stored = (
+        func.jsonb_array_elements(existing_col)
+        .table_valued(column("value", JSONB), with_ordinality="ord")
+        .render_derived()
+    )
+    incoming = func.jsonb_array_elements(new_value).table_valued(column("value", JSONB))
+    missing = (
+        select(func.jsonb_agg(aggregate_order_by(stored.c.value, stored.c.ord)))
+        .where(~exists().where(key(incoming.c.value) == key(stored.c.value)))
+        .scalar_subquery()
+    )
+    on_postgres = case(
+        (func.coalesce(func.jsonb_typeof(new_value), "") != "array", existing_col),
+        (_json_length(existing_col) == 0, new_value),
+        (_json_length(new_value) == 0, existing_col),
+        else_=new_value.op("||", return_type=JSONB)(func.coalesce(missing, func.jsonb_build_array())),
+    )
+    on_sqlite = getattr(func, JSON_NAMES_UNION)(existing_col, new_value, type_=JSONDocument)
+    return DialectVariant(on_postgres, on_sqlite)
 
 
 def stamp_bind(name: str = "confirmed_at") -> ColumnElement:

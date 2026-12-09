@@ -492,3 +492,50 @@ async def reconcile_genres(
             tuple_(CatalogGenre.genre_id, CatalogGenre.parent_id).notin_(fresh_keys),
         )
     )
+
+
+# ============================================================
+# NOT-FOUND PROFILE STAMPS
+# ============================================================
+
+async def stamp_series_profile_checked(
+    session: AsyncSession, asin: str, region: str
+) -> bool:
+    """
+    Records a confirmed Audible not-found for a series profile, so the refresh
+    walk does not ask again until the recheck window passes. Stamps only
+    profile_checked_at on a stored row; never creates one. Returns whether a
+    row was stamped, False on failure.
+    """
+    try:
+        stamped = await _entities.stamp_series_profile_checked(session, asin, region)
+        await session.commit()
+        return stamped
+    except Exception as e:
+        logger.warning(
+            "DB stamp failed for series profile",
+            extra={"asin": asin, **_failure_fields(e)},
+        )
+        await session.rollback()
+        return False
+
+
+async def stamp_author_profile_checked(
+    session: AsyncSession, asin: str, region: str
+) -> bool:
+    """
+    Records a confirmed Audible not-found for an author profile, on every row
+    stored for the asin and region. Stamps only profile_checked_at; never
+    creates a row. Returns whether a row was stamped, False on failure.
+    """
+    try:
+        stamped = await _entities.stamp_author_profile_checked(session, asin, region)
+        await session.commit()
+        return stamped
+    except Exception as e:
+        logger.warning(
+            "DB stamp failed for author profile",
+            extra={"asin": asin, **_failure_fields(e)},
+        )
+        await session.rollback()
+        return False

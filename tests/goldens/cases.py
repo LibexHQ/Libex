@@ -177,6 +177,16 @@ def series_cases() -> dict[str, tuple[dict, str]]:
             "us",
         ),
         "empty_jp": ({}, "jp"),
+        "profile_us": (
+            {
+                "asin": "B0SERIES01", "title": "A Series",
+                "authors": [{"name": "An Author"}], "narrators": [{"name": "A Narrator"}],
+                "category_ladders": [{"ladder": [{"id": "1", "name": "Fantasy"}]}],
+                "rating": {"num_reviews": 4, "overall_distribution": {"average_rating": 4.5, "num_ratings": 9}},
+                "relationships": [{"asin": "B0BOOK0001", "relationship_type": "product", "sort": "1"}],
+            },
+            "us",
+        ),
     }
 
 

@@ -47,6 +47,7 @@ raise-path bool-return tests, mocking get_books_by_asins directly.
 
 # Standard library
 import asyncio
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 # Third party
@@ -69,6 +70,17 @@ from app.services.db import persist_queue
 from app.services.db.persist_queue import PersistOutcome
 
 _AUDIBLE_CLIENT_GET = "app.services.audible.audible_get"
+
+# A profile check this recent keeps _expand_authors from fetching a profile.
+_FRESH = datetime.now(timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def _series_profile_written():
+    """These tests are about the stamp gating on the books; the profile write
+    is its own subject (test_seeder_profiles.py), so it lands here."""
+    with patch.object(seeder, "upsert_series_profile", new=AsyncMock(return_value="B0SERIES01")):
+        yield
 
 
 def _hydration_product(asin):
@@ -151,7 +163,7 @@ async def test_expand_authors_does_not_stamp_or_count_when_persist_is_shed():
     """A shed chunk of an author's new books must leave the author
     unstamped and out of authors_processed, so the next cycle retries it
     instead of the books going quiet for SEED_STALE_DAYS."""
-    fake_authors = [(1, "B00AUTHOR1", "Frank Herbert")]
+    fake_authors = [(1, "B00AUTHOR1", "Frank Herbert", _FRESH)]
 
     with patch.object(seeder, "SessionFactory", return_value=_FakeSessionCM(_select_session(fake_authors))), \
          patch.object(seeder, "fetch_author_books_by_name", new=AsyncMock(return_value=(["B0BOOK0001"], 1))), \
@@ -170,7 +182,7 @@ async def test_expand_authors_does_not_stamp_or_count_when_persist_is_shed():
 async def test_expand_authors_stamps_and_counts_when_persist_is_admitted():
     """The unshed case: without this fix ever regressing to 'never stamp
     anything', an admitted write must still stamp and count normally."""
-    fake_authors = [(1, "B00AUTHOR1", "Frank Herbert")]
+    fake_authors = [(1, "B00AUTHOR1", "Frank Herbert", _FRESH)]
 
     with patch.object(seeder, "SessionFactory", return_value=_FakeSessionCM(_select_session(fake_authors))), \
          patch.object(seeder, "fetch_author_books_by_name", new=AsyncMock(return_value=(["B0BOOK0001"], 1))), \
@@ -200,7 +212,7 @@ async def test_expand_authors_stamps_by_how_the_name_walk_stopped(stop, stamped)
     """Only a transient stop (page failure, deadline) leaves the author
     unstamped for a retry; a plateau or the page cap would stop in the same
     place again, so those stamp. Either way the found books are persisted."""
-    fake_authors = [(1, "B000AUTHOR1", "Frank Herbert")]
+    fake_authors = [(1, "B000AUTHOR1", "Frank Herbert", _FRESH)]
 
     async def _walk(name, region, deadline=None, *, facts=None, outcome=None):
         outcome.stop = stop
@@ -230,7 +242,7 @@ async def test_expand_authors_stamps_by_how_the_name_walk_stopped(stop, stamped)
 async def test_expand_authors_does_not_stamp_when_the_first_page_fails():
     """A page-0 outage raises out of the walk, lands in the per-author
     except as an error, and never stamps."""
-    fake_authors = [(1, "B000AUTHOR1", "Frank Herbert")]
+    fake_authors = [(1, "B000AUTHOR1", "Frank Herbert", _FRESH)]
 
     with patch.object(seeder, "SessionFactory", return_value=_FakeSessionCM(_select_session(fake_authors))), \
          patch.object(seeder, "fetch_author_books_by_name", new=AsyncMock(side_effect=AudibleAPIException("down"))), \
@@ -251,7 +263,7 @@ async def test_expand_authors_does_not_stamp_or_count_when_a_chunk_raises():
     persisted nothing either. Runs the real _fetch_and_persist (not mocked)
     so the raise actually travels through its except before reaching
     _expand_authors, rather than asserting a controlled bool it was handed."""
-    fake_authors = [(1, "B00AUTHOR1", "Frank Herbert")]
+    fake_authors = [(1, "B00AUTHOR1", "Frank Herbert", _FRESH)]
 
     async def _raising_get_books(asins, region, session, persist_outcome=None):
         raise NotFoundException("Audible unavailable and no cached data found")
@@ -277,9 +289,10 @@ async def test_expand_authors_does_not_stamp_or_count_when_a_chunk_raises():
 # ============================================================
 
 def _series_relationships_response(series_asin, book_asin):
-    return {"product": {"relationships": [
-        {"asin": book_asin, "relationship_type": "product"},
-    ]}}
+    return {"response_groups": ["relationships", "product_attrs"], "product": {
+        "asin": series_asin, "title": "A Series",
+        "relationships": [{"asin": book_asin, "relationship_type": "product"}],
+    }}
 
 
 @pytest.mark.asyncio

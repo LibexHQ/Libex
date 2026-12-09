@@ -25,6 +25,8 @@ _EXPORTS = {
     "upsert_genre": "libex_core.storage.write.entities",
     "upsert_narrator": "libex_core.storage.write.entities",
     "upsert_series": "libex_core.storage.write.entities",
+    "stamp_author_profile_checked": "libex_core.storage.write.entities",
+    "stamp_series_profile_checked": "libex_core.storage.write.entities",
     "write_author_profile": "libex_core.storage.write.entities",
     "write_series_profile": "libex_core.storage.write.entities",
     "write_track": "libex_core.storage.write.entities",

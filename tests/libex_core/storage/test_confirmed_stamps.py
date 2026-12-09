@@ -27,6 +27,8 @@ from libex_core.storage.models import Author, Book, Series
 from libex_core.storage.store import LocalStore
 from libex_core.storage.write import (
     confirm_chapters,
+    stamp_author_profile_checked,
+    stamp_series_profile_checked,
     upsert_author,
     upsert_series,
     write_author_profile,
@@ -292,3 +294,98 @@ async def test_chapters_for_a_book_not_stored_for_the_region_stamp_nothing(backe
             session, "B0STAMP001", CHAPTERS, region="uk", confirm=True
         ) is None
     assert (await backend.stamp(Book, asin="B0STAMP001")).chapters_confirmed_at is None
+
+
+# ============================================================
+# PROFILE CHECK STAMPS
+# ============================================================
+
+async def _authors(backend, asin="B0AUTHOR01", region="us"):
+    async with backend.read() as session:
+        rows = (await session.execute(
+            select(Author).filter_by(asin=asin, region=region).order_by(Author.name)
+        )).scalars().all()
+    return {a.name: a for a in rows}
+
+
+async def _seed_siblings(backend):
+    async with backend.write() as session:
+        await upsert_author(session, {**AUTHOR, "name": "Ann Variant", "description": "Other"})
+        await upsert_author(session, {**AUTHOR, "region": "uk"})
+        await upsert_author(session, {**AUTHOR, "asin": "B0AUTHOR02", "name": "Bob"})
+        await upsert_author(session, AUTHOR)
+
+
+async def test_a_confirmed_author_profile_stamps_every_row_of_the_pair(backend, clock):
+    await _seed_siblings(backend)
+    clock(T1)
+    async with backend.write() as session:
+        await write_author_profile(session, AUTHOR, confirm=True)
+    us = await _authors(backend)
+    assert us["Ann Author"].profile_checked_at == T1
+    assert us["Ann Variant"].profile_checked_at == T1
+    assert us["Ann Variant"].description == "Other"
+    assert us["Ann Variant"].confirmed_at is None
+    assert (await _authors(backend, region="uk"))["Ann Author"].profile_checked_at is None
+    assert (await _authors(backend, asin="B0AUTHOR02"))["Bob"].profile_checked_at is None
+
+
+async def test_an_unconfirmed_author_profile_stamps_no_sibling(backend, clock):
+    await _seed_siblings(backend)
+    clock(T1)
+    async with backend.write() as session:
+        await write_author_profile(session, AUTHOR)
+    assert (await _authors(backend))["Ann Variant"].profile_checked_at is None
+
+
+async def test_the_pair_stamp_never_moves_a_newer_sibling_stamp_back(backend, clock):
+    await _seed_siblings(backend)
+    clock(T2)
+    async with backend.write() as session:
+        await stamp_author_profile_checked(session, "B0AUTHOR01", "us")
+    clock(T1)
+    async with backend.write() as session:
+        await write_author_profile(session, AUTHOR, confirm=True)
+    us = await _authors(backend)
+    assert us["Ann Variant"].profile_checked_at == T2
+    assert us["Ann Author"].profile_checked_at == T2
+
+
+async def test_a_not_found_author_stamp_touches_only_the_stamp(backend, clock):
+    await _seed_siblings(backend)
+    clock(T1)
+    async with backend.write() as session:
+        assert await stamp_author_profile_checked(session, "B0AUTHOR01", "us") is True
+    us = await _authors(backend)
+    assert {a.profile_checked_at for a in us.values()} == {T1}
+    assert us["Ann Author"].description == "Bio"
+    assert us["Ann Variant"].description == "Other"
+    assert us["Ann Author"].confirmed_at is None
+    assert (await _authors(backend, region="uk"))["Ann Author"].profile_checked_at is None
+    assert (await _authors(backend, asin="B0AUTHOR02"))["Bob"].profile_checked_at is None
+
+
+async def test_a_not_found_stamp_creates_no_row(backend, clock):
+    async with backend.write() as session:
+        assert await stamp_author_profile_checked(session, "B0NOBODY01", "us") is False
+        assert await stamp_series_profile_checked(session, "B0NOSERIES", "us") is False
+    async with backend.read() as session:
+        assert (await session.execute(select(Author))).first() is None
+        assert (await session.execute(select(Series))).first() is None
+
+
+async def test_a_not_found_series_stamp_touches_only_the_stamp_and_never_backwards(backend, clock):
+    async with backend.write() as session:
+        await upsert_series(session, SERIES)
+        await upsert_series(session, {**SERIES, "region": "uk"})
+    clock(T2)
+    async with backend.write() as session:
+        assert await stamp_series_profile_checked(session, "B0SERIES01", "us") is True
+    clock(T1)
+    async with backend.write() as session:
+        await stamp_series_profile_checked(session, "B0SERIES01", "us")
+    us = await backend.stamp(Series, asin="B0SERIES01", region="us")
+    assert us.profile_checked_at == T2
+    assert us.confirmed_at is None
+    assert us.description == "About"
+    assert (await backend.stamp(Series, asin="B0SERIES01", region="uk")).profile_checked_at is None

@@ -60,8 +60,29 @@ MODES. At most one flag; the default is every book.
                             bypassed. Its cursor is "series:ASIN:region";
                             a books cursor is refused here and a series
                             cursor is refused by the other modes.
+    --series-missing-profile
+                            walks `series` never fetched for their own
+                            record (profile_checked_at NULL): the same
+                            uncached series fetch, whose confirmed write
+                            stamps the row, so the walk shrinks as it goes.
+                            Cursor "series-profile:ASIN:region".
+    --authors-missing-profile
+                            walks the distinct (asin, region) pairs of
+                            `authors` whose profile was never fetched or was
+                            last fetched over AUTHOR_RECHECK_DAYS ago, one
+                            profile request per pair (bios differ by
+                            region); the confirmed write stamps every
+                            row of the pair. Authors without an asin are
+                            never walked, and the recheck cutoff is fixed
+                            when the process starts. Cursor
+                            "authors-profile:ASIN:region".
 
-The two flags are mutually exclusive: a cursor belongs to one walk, and one
+A series or author Audible reports as not found is counted and its stored
+row stamped, so the profile walks do not ask again until the recheck window
+passes (--series-missing-profile never re-asks); a stamp that fails counts as
+a failed chunk. --series-missing-html leaves its not-found series unstamped.
+
+The mode flags are mutually exclusive: a cursor belongs to one walk, and one
 run is one ramp against one exit.
 
 ENVIRONMENT.
@@ -115,6 +136,7 @@ from collections import deque
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from types import ModuleType
 from typing import Any
 
@@ -124,7 +146,7 @@ from sqlalchemy import ColumnElement, func, literal, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 # Database
-from app.db.models import Book, Series
+from app.db.models import Author, Book, Series
 from app.db.session import AsyncSessionFactory, engine
 
 # Core
@@ -138,7 +160,9 @@ from app.core.logging import get_logger, setup_logging
 import app.services.audible as audible_service
 from app.services.audible import books as books_service
 from app.services.audible import series as series_service
+from app.services.audible.authors import profile as authors_service
 from app.services.db import persist_queue
+from app.services.db import writer as db_writer
 
 logger = get_logger()
 
@@ -153,6 +177,11 @@ _CURSOR_REGIONS = frozenset({"us", "uk", "ca", "au", "de", "fr", "it", "es", "jp
 MODE_ALL = "all"
 MODE_MISSING_HTML = "missing-html"
 MODE_SERIES = "series-missing-html"
+MODE_SERIES_PROFILE = "series-missing-profile"
+MODE_AUTHORS_PROFILE = "authors-missing-profile"
+
+# An author profile older than this is fetched again by --authors-missing-profile.
+AUTHOR_RECHECK_DAYS = 30
 
 # The bulk catalog endpoint returns at most 50 products per request. Not
 # tunable: a larger value would silently return 50 anyway and drop the rest.
@@ -175,6 +204,23 @@ async def _fetch_series_chunk(asins: list[str], region: str, session: AsyncSessi
     return [await series_service.get_series(asins[0], region, session, use_cache=False)]
 
 
+async def _fetch_author_chunk(asins: list[str], region: str, session: AsyncSession) -> list:
+    return [await authors_service.get_author(asins[0], region, session, use_cache=False)]
+
+
+async def _stamp_series_missing(session: AsyncSession, asin: str, region: str) -> bool:
+    return await db_writer.stamp_series_profile_checked(session, asin, region)
+
+
+async def _stamp_author_missing(session: AsyncSession, asin: str, region: str) -> bool:
+    return await db_writer.stamp_author_profile_checked(session, asin, region)
+
+
+# Fixed at start: a row stamped during the run is newer than this, so the walk
+# never meets it again.
+_AUTHOR_CUTOFF = datetime.now(timezone.utc) - timedelta(days=AUTHOR_RECHECK_DAYS)
+
+
 @dataclass(frozen=True)
 class _Walk:
     """
@@ -191,6 +237,13 @@ class _Walk:
 
     not_found_message, when set, is the debug line for a fetch that raises
     NotFoundException; None where that cannot happen per chunk.
+
+    distinct makes the walk one row per (asin, region) pair, for a table that
+    is not unique on the pair.
+
+    stamp_not_found, when set, records a definitive Audible not-found on the
+    stored row (it commits; False means the stamp failed), so the walk does
+    not ask again.
     """
 
     model: Any
@@ -200,6 +253,8 @@ class _Walk:
     fetch: Callable[[list[str], str, AsyncSession], Awaitable[list]]
     service_module: ModuleType
     not_found_message: str | None = None
+    distinct: bool = False
+    stamp_not_found: Callable[[AsyncSession, str, str], Awaitable[bool]] | None = None
 
 
 _WALKS: dict[str, _Walk] = {
@@ -210,6 +265,18 @@ _WALKS: dict[str, _Walk] = {
     MODE_SERIES: _Walk(
         Series, Series.description.is_not(None) & Series.description_html.is_(None),
         1, "series:", _fetch_series_chunk, series_service, "Refresh: series not found",
+    ),
+    MODE_SERIES_PROFILE: _Walk(
+        Series, Series.profile_checked_at.is_(None),
+        1, "series-profile:", _fetch_series_chunk, series_service, "Refresh: series not found",
+        stamp_not_found=_stamp_series_missing,
+    ),
+    MODE_AUTHORS_PROFILE: _Walk(
+        Author,
+        Author.asin.is_not(None)
+        & (Author.profile_checked_at.is_(None) | (Author.profile_checked_at < _AUTHOR_CUTOFF)),
+        1, "authors-profile:", _fetch_author_chunk, authors_service, "Refresh: author not found",
+        distinct=True, stamp_not_found=_stamp_author_missing,
     ),
 }
 
@@ -260,7 +327,7 @@ def parse_cursor(text: str, walk: _Walk = _WALKS[MODE_ALL]) -> Cursor:
     if walk.cursor_prefix:
         if not text.startswith(walk.cursor_prefix):
             raise ValueError(
-                f"resume cursor {text!r} is not a series cursor; the series walk "
+                f"resume cursor {text!r} does not belong to this walk; it "
                 f"needs {walk.cursor_prefix}ASIN:region as printed by its RESUME CURSOR line"
             )
         text = text[len(walk.cursor_prefix):]
@@ -671,6 +738,8 @@ async def _read_page(
         select(model.asin, model.region).order_by(model.asin, model.region).limit(size),
         mode, cursor,
     )
+    if _WALKS[mode].distinct:
+        stmt = stmt.distinct()
     result = await session.execute(stmt)
     return [(row[0], row[1]) for row in result.all()]
 
@@ -770,6 +839,15 @@ async def _refresh_chunk(
                 "asin": safe_asin_for_log(asins[0]),
             })
         run.books_not_found += len(asins)
+        if walk.stamp_not_found is not None:
+            async with AsyncSessionFactory() as stamp_session:
+                if not await walk.stamp_not_found(stamp_session, asins[0], region):
+                    failed = True
+                    run.books_not_found -= len(asins)
+                    logger.warning("Refresh: not-found stamp failed", extra={
+                        "region": region,
+                        "asin": safe_asin_for_log(asins[0]),
+                    })
     except Exception as exc:
         failed = True
         logger.warning("Refresh: chunk failed", extra={
@@ -991,8 +1069,12 @@ def _raise_process_limits() -> None:
 # ============================================================
 
 async def _remaining_books(session: AsyncSession, cursor: Cursor | None, mode: str = MODE_ALL) -> int:
-    model = _WALKS[mode].model
-    stmt = _scope(select(func.count()).select_from(model), mode, cursor)
+    walk = _WALKS[mode]
+    if walk.distinct:
+        pairs = _scope(select(walk.model.asin, walk.model.region).distinct(), mode, cursor).subquery()
+        stmt = select(func.count()).select_from(pairs)
+    else:
+        stmt = _scope(select(func.count()).select_from(walk.model), mode, cursor)
     return int((await session.execute(stmt)).scalar_one())
 
 
@@ -1205,8 +1287,8 @@ def main() -> None:
     parser.add_argument(
         "--resume-from",
         default=os.environ.get("REFRESH_RESUME_FROM") or None,
-        help="ASIN:region to resume after (series:ASIN:region for "
-        "--series-missing-html), as printed by the RESUME CURSOR line.",
+        help="ASIN:region to resume after (with the walk's own prefix for the "
+        "series and author modes), as printed by the RESUME CURSOR line.",
     )
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument(
@@ -1218,6 +1300,17 @@ def main() -> None:
         "--series-missing-html",
         action="store_const", const=MODE_SERIES, dest="mode",
         help="Walk series with a description but no description_html instead of books.",
+    )
+    modes.add_argument(
+        "--series-missing-profile",
+        action="store_const", const=MODE_SERIES_PROFILE, dest="mode",
+        help="Walk series never fetched for their own record (profile_checked_at NULL).",
+    )
+    modes.add_argument(
+        "--authors-missing-profile",
+        action="store_const", const=MODE_AUTHORS_PROFILE, dest="mode",
+        help=f"Walk author (asin, region) pairs never fetched or last fetched over "
+        f"{AUTHOR_RECHECK_DAYS} days ago.",
     )
     parser.add_argument(
         "--dry-run",

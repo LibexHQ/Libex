@@ -31,6 +31,7 @@ from libex_core.audible._product_fields import (
     _parse_authors,
     _parse_genres,
     _parse_narrators,
+    _parse_rating,
     _text_or_none,
 )
 from libex_core.audible.client import AudibleGet, REGION_MAP, validate_region, validated_asin
@@ -683,22 +684,14 @@ def normalize_product(product: dict, region: str) -> dict[str, Any]:
         "copyright": _reproduce(product, "copyright"),
         "isbn": _reproduce(product, "isbn"),
         "language": _reproduce(product, "language"),
-        # All three rating reads walk the same unguarded chain, and the two
-        # halves of it are at different depths: num_ratings sits inside
-        # overall_distribution beside average_rating, num_reviews sits
-        # directly on rating. Both confirmed against live products rather
-        # than taken from the fixtures, which carry neither -- us B08G9PRS1K
-        # returns rating.overall_distribution.num_ratings 312,915 and
-        # rating.num_reviews 48,002.
-        #
-        # A rating key present and explicitly null raises AttributeError out
-        # of this chain, and that raise is the less-data guard doing its job:
-        # it reaches the caller, which can fall back to whatever it already
-        # holds for the book. A defensive .get on each step would turn a
-        # shrinkage signal into three silent Nones handed over real values.
-        "rating": product.get("rating", {}).get("overall_distribution", {}).get("average_rating"),
-        "numRatings": product.get("rating", {}).get("overall_distribution", {}).get("num_ratings"),
-        "numReviews": product.get("rating", {}).get("num_reviews"),
+        # The three rating scalars: num_ratings sits inside overall_distribution
+        # beside average_rating, num_reviews directly on rating (confirmed live,
+        # us B08G9PRS1K: 312,915 and 48,002). A rating key present and not an
+        # object raises out of _parse_rating, and that raise is the less-data
+        # guard doing its job: it reaches the caller, which can fall back to
+        # whatever it already holds for the book. A defensive default would turn
+        # a shrinkage signal into three silent Nones handed over real values.
+        **_parse_rating(product),
         "bookFormat": _reproduce(product, "format_type"),
         "releaseDate": _parse_release_date(product.get("release_date")),
         # Tri-state like isListenable/isBuyable/isVvab below -- see the

@@ -195,3 +195,29 @@ def _parse_genres(product: dict) -> list[dict]:
                     "updatedAt": None,
                 })
     return genres
+
+
+def _parse_rating(product: dict) -> dict[str, Any]:
+    """
+    The rating, numRatings and numReviews of a product, each None when Audible
+    sent no rating key or left that scalar out.
+
+    A rating, or its overall_distribution, that is present and not an object
+    raises TypeError, as a null or non-list container does in _entries: the
+    raw key reaches audibleExtras as sent, a stored copy is merged by union,
+    and a record that normalized would answer with Nones over the values
+    already held. Failing here sends the caller to what it already holds.
+    """
+    rating = product.get("rating", {})
+    if not isinstance(rating, dict):
+        raise TypeError(f"rating must be an object, got {type(rating).__name__}")
+    distribution = rating.get("overall_distribution", {})
+    if not isinstance(distribution, dict):
+        raise TypeError(
+            f"overall_distribution must be an object, got {type(distribution).__name__}"
+        )
+    return {
+        "rating": distribution.get("average_rating"),
+        "numRatings": distribution.get("num_ratings"),
+        "numReviews": rating.get("num_reviews"),
+    }

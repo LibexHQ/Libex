@@ -19,12 +19,13 @@ import pytest
 
 # Local
 import libex_core
-from libex_core.audible.books import MAX_ASINS_PER_REQUEST, _parse_authors, fetch_products
+from libex_core.audible._product_fields import _parse_authors
+from libex_core.audible.books import MAX_ASINS_PER_REQUEST, fetch_products
 from libex_core.exceptions import RegionException
 
 LIBEX_CORE_DIR = Path(libex_core.__file__).resolve().parent
 CLIENT_FILE = LIBEX_CORE_DIR / "audible" / "client.py"
-BOOKS_LOGGER = "libex_core.audible.books.logger"
+BOOKS_LOGGER = "libex_core.audible._product_fields.logger"
 MALFORMED_MESSAGE = "Audible sent a malformed author ASIN"
 
 

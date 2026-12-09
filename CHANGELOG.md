@@ -10,6 +10,24 @@ contract: new fields, params, and endpoints are additive, and existing
 response shapes are never broken or removed. Expect MINOR bumps for new
 capabilities and PATCH bumps for fixes — MAJOR bumps should be rare.
 
+## [2.9.0]
+
+New response fields, so a MINOR. One database migration, which adds seven nullable columns to `series`, one to `authors` and two small partial indexes, and rewrites nothing. The indexes are built concurrently, so reads and writes carry on. Nothing is removed or renamed.
+
+### Added
+- **Series now carry `authors`, `narrators`, `genres`, `rating`, `numRatings` and `numReviews`.** They come from the series' own record at Audible, and every route that returns a series has them, including the series search. Audible sends a name only for a series' authors, so `asin` is `null` on every author entry, and narrators carry a name only. `rating`, `numRatings` and `numReviews` are served as Audible sends them, which is often zero on a series.
+- **`null` and `[]` mean different things.** `null` means the series' own record has not been fetched yet, or the response did not carry it. `[]` means Audible was asked and listed none. A zero rating is a number Audible sent, not the same as `null`.
+- **Stored lists only grow.** A later answer can reorder the list and add to it, but a name that is already stored is kept even if Audible stops listing it, since I cannot tell a removal from a thinner answer. An empty or `null` answer never clears a stored list, and a rating or count Audible leaves out never replaces one that is stored.
+- **The seeder fills in series profiles.** When it expands a series it already asks Audible for the member list. That same request now also returns the series' own record, which is stored, and the series is marked as handled only once that write has landed. It adds no request.
+- **The seeder refreshes author profiles per region.** While it expands an author it fetches that author's profile in the region being walked when it was never fetched, or was last fetched over 30 days ago. This is one extra request per author per region per month, at most. A bio can differ by region, so each region is fetched on its own. A failure is logged and does not stop the author's expansion.
+- **`refresh_corpus` can backfill both.** `--series-missing-profile` walks the series that were never fetched for their own record, and `--authors-missing-profile` walks each author ASIN and region pair that was never fetched or was last fetched over 30 days ago, one request per pair. Authors without an ASIN are not walked. Both are mutually exclusive with the other modes, like the existing ones. The first run over a large library is long and makes one request per series or author, so run it as an operator task, not casually. Existing rows are not touched until a walk or the seeder reaches them. The resume cursors are `series-profile:ASIN:region` and `authors-profile:ASIN:region`, and a cursor from a different mode is refused.
+- **Audible saying "not found" is remembered.** In both walks a series or author Audible reports as not found has its stored row marked as checked, so the walk does not ask again. The series walk never re-asks; the author walk asks again after 30 days. Nothing is created for it. A mark that fails to write counts as a failed chunk.
+
+### Changed
+- **Series `audibleExtras` no longer carries `relationships`.** The series route has never asked Audible for that group, so nothing it fetched held it, and a stored series did not have it. The seeder's request does ask for it, to read the member list, so it is now left out of `audibleExtras` explicitly. The member books are served by `/series/{asin}/books` as before.
+- **Series `audibleExtras` now holds the raw `authors`, `narrators`, `category_ladders` and `rating` keys.** The series request now also asks Audible for its contributors, category ladders and rating groups, and what the series fields above do not consume is kept in `audibleExtras` as sent, the same as for a book. A series that is not fetched again keeps the `audibleExtras` it had.
+- **A series whose `rating`, or the `overall_distribution` inside it, is not an object is treated as a failed Audible answer.** It is not read as empty, so it cannot overwrite what is stored with `null`. The lookup falls back to the stored copy, then the cache, and returns a 503 if there is neither, as for any other unreadable answer. I have not seen Audible send this; it is a guard.
+
 ## [2.8.0]
 
 New response fields, so a MINOR. One database migration, which adds three nullable columns and rewrites nothing, so it is quick. Nothing is removed or renamed, and `description` and `summary` are unchanged.

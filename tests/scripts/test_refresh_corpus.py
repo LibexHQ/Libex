@@ -27,13 +27,18 @@ mirroring scripts/backfill_chapters.py's own tests for the same function.
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 # Third party
 import pytest
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 # Local
 from libex_core.exceptions import AudibleAPIException, NotFoundException
+from libex_core.storage.models import Author, Series
+from libex_core.storage.store import LocalStore
 from tests.scripts.conftest import set_hosted_transport
 from scripts.refresh_corpus import (
     _Gate,
@@ -852,9 +857,6 @@ def _stored_series():
 
 @pytest.fixture
 async def seeded(tmp_path):
-    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-    from libex_core.storage.store import LocalStore
-
     url = f"sqlite+aiosqlite:///{tmp_path / 'refresh.db'}"
     store = LocalStore(url)
     await store.upgrade()
@@ -1171,9 +1173,6 @@ AUTHORS_PROFILE = refresh_corpus._WALKS[refresh_corpus.MODE_AUTHORS_PROFILE]
 
 
 def _profile_rows():
-    from datetime import datetime, timedelta, timezone
-    from libex_core.storage.models import Author, Series
-
     now = datetime.now(timezone.utc)
     stamp = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -1209,9 +1208,6 @@ SERIES_UNFETCHED = [("B0SERNULL1", "us"), ("B0SERNULL2", "de")]
 
 @pytest.fixture
 async def profiles(tmp_path):
-    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-    from libex_core.storage.store import LocalStore
-
     url = f"sqlite+aiosqlite:///{tmp_path / 'profiles.db'}"
     store = LocalStore(url)
     await store.upgrade()
@@ -1256,6 +1252,18 @@ async def test_the_authors_remaining_count_is_pairs_not_rows_and_respects_the_cu
     assert await refresh_corpus._remaining_books(profiles, None, mode) == len(AUTHORS_DUE)
     assert await refresh_corpus._remaining_books(profiles, ("B0AUTHNEW1", "us"), mode) == 3
     assert await _read_page(profiles, ("B0AUTHNEW1", "us"), 100, mode) == AUTHORS_DUE[2:]
+
+
+async def test_each_run_takes_its_author_cutoff_from_its_own_start(profiles):
+    mode = refresh_corpus.MODE_AUTHORS_PROFILE
+    base = datetime.now(timezone.utc)
+    try:
+        refresh_corpus._begin_run(base)
+        assert ("B0AUTHAGE9", "us") not in await _read_page(profiles, None, 100, mode)
+        refresh_corpus._begin_run(base + timedelta(days=5))  # 29-day row is now 34 days old
+        assert ("B0AUTHAGE9", "us") in await _read_page(profiles, None, 100, mode)
+    finally:
+        refresh_corpus._run_started = None
 
 
 def test_the_recheck_window_is_thirty_days():
@@ -1313,9 +1321,11 @@ def _session_cm():
     return cm
 
 
-async def _author_chunk(monkeypatch, audible_get, stored):
+async def _author_chunk(monkeypatch, audible_get, stored, stamp=None):
     """One authors-walk chunk through the real get_author, with the observer
-    installed over a stand-in audible_get. Returns the run and the persist spy."""
+    installed over a stand-in audible_get. Returns the run and the persist spy.
+    stamp stands in for the walk's not-found stamping write."""
+    walk = AUTHORS_PROFILE if stamp is None else replace(AUTHORS_PROFILE, stamp_not_found=stamp)
     spy = MagicMock()
     monkeypatch.setattr(refresh_corpus.books_service, "audible_get", audible_get)
     monkeypatch.setattr(refresh_corpus.series_service, "audible_get", audible_get)
@@ -1328,7 +1338,7 @@ async def _author_chunk(monkeypatch, audible_get, stored):
     ramp = MagicMock()
     ramp.record = AsyncMock()
     with patch.object(refresh_corpus, "AsyncSessionFactory", return_value=_session_cm()):
-        await refresh_corpus._refresh_chunk("us", ["B0AUTHNEW1"], run, ramp, AUTHORS_PROFILE)
+        await refresh_corpus._refresh_chunk("us", ["B0AUTHNEW1"], run, ramp, walk)
     return run, spy
 
 
@@ -1337,8 +1347,7 @@ async def test_an_outage_answered_from_the_db_is_a_failed_chunk_and_never_stamps
         raise AudibleAPIException("503")
 
     stamp = AsyncMock(return_value=True)
-    monkeypatch.setattr(refresh_corpus.db_writer, "stamp_author_profile_checked", stamp)
-    run, spy = await _author_chunk(monkeypatch, down, {"asin": "B0AUTHNEW1", "name": "Stored"})
+    run, spy = await _author_chunk(monkeypatch, down, {"asin": "B0AUTHNEW1", "name": "Stored"}, stamp)
 
     stamp.assert_not_called()
     assert run.chunks_failed == 1
@@ -1360,12 +1369,11 @@ async def test_a_confirmed_author_fetch_counts_and_hands_the_profile_to_the_stam
 
 async def test_an_author_audible_does_not_have_is_counted_and_stamped(monkeypatch):
     stamp = AsyncMock(return_value=True)
-    monkeypatch.setattr(refresh_corpus.db_writer, "stamp_author_profile_checked", stamp)
 
     async def gone(region, path, params=None, extra_headers=None):
         raise NotFoundException("404")
 
-    run, spy = await _author_chunk(monkeypatch, gone, None)
+    run, spy = await _author_chunk(monkeypatch, gone, None, stamp)
 
     assert run.books_not_found == 1
     assert run.chunks_failed == 0 and run.books_refreshed == 0
@@ -1410,9 +1418,8 @@ async def test_a_failed_not_found_stamp_is_a_failed_chunk_not_a_not_found(monkey
         raise NotFoundException("404")
 
     stamp = AsyncMock(return_value=False)
-    monkeypatch.setattr(refresh_corpus.db_writer, "stamp_author_profile_checked", stamp)
     with caplog.at_level(logging.WARNING, logger="libex"):
-        run, _ = await _author_chunk(monkeypatch, gone, None)
+        run, _ = await _author_chunk(monkeypatch, gone, None, stamp)
 
     assert run.chunks_failed == 1 and run.books_not_found == 0
     assert list(run.recent_failures) == [True]
@@ -1423,15 +1430,17 @@ async def test_a_failed_not_found_stamp_is_a_failed_chunk_not_a_not_found(monkey
     (refresh_corpus.MODE_SERIES_PROFILE, "stamp_series_profile_checked", True),
     (refresh_corpus.MODE_SERIES, "stamp_series_profile_checked", False),
 ])
-async def test_a_series_not_found_is_stamped_only_by_the_profile_walk(monkeypatch, mode, writer_name, stamps):
+async def test_a_series_not_found_is_stamped_only_by_the_profile_walk(mode, writer_name, stamps):
     stamp = AsyncMock(return_value=True)
-    monkeypatch.setattr(refresh_corpus.db_writer, writer_name, stamp)
+    walk = refresh_corpus._WALKS[mode]
+    if stamps:
+        walk = replace(walk, stamp_not_found=stamp)
     run = _Run(None)
     ramp = MagicMock()
     ramp.record = AsyncMock()
     with patch.object(refresh_corpus, "AsyncSessionFactory", side_effect=lambda: _session_cm()), \
          patch.object(refresh_corpus.series_service, "get_series", AsyncMock(side_effect=NotFoundException("gone"))):
-        await refresh_corpus._refresh_chunk("de", ["B0SERNULL2"], run, ramp, refresh_corpus._WALKS[mode])
+        await refresh_corpus._refresh_chunk("de", ["B0SERNULL2"], run, ramp, walk)
 
     assert run.books_not_found == 1 and run.chunks_failed == 0
     assert stamp.await_count == int(stamps)
@@ -1441,13 +1450,12 @@ async def test_a_series_not_found_is_stamped_only_by_the_profile_walk(monkeypatc
 
 async def test_a_series_outage_never_stamps(monkeypatch):
     stamp = AsyncMock(return_value=True)
-    monkeypatch.setattr(refresh_corpus.db_writer, "stamp_series_profile_checked", stamp)
     run = _Run(None)
     ramp = MagicMock()
     ramp.record = AsyncMock()
     with patch.object(refresh_corpus, "AsyncSessionFactory", side_effect=lambda: _session_cm()), \
          patch.object(refresh_corpus.series_service, "get_series", AsyncMock(side_effect=AudibleAPIException("503"))):
-        await refresh_corpus._refresh_chunk("de", ["B0SERNULL2"], run, ramp, SERIES_PROFILE)
+        await refresh_corpus._refresh_chunk("de", ["B0SERNULL2"], run, ramp, replace(SERIES_PROFILE, stamp_not_found=stamp))
 
     stamp.assert_not_called()
     assert run.chunks_failed == 1

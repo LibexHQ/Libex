@@ -239,7 +239,8 @@ def sqlite_json_names_union(existing: str | bytes | None, new: str | bytes | Non
     """The SQLite spelling of `libex_core.storage.merge.names_union`.
 
     Incoming first, then the stored elements whose name the incoming list does
-    not carry. An incoming NULL or non-array leaves the stored value as it is;
+    not carry; an incoming element sharing a name with a stored one is the
+    stored element overlaid with the incoming non-null keys. An incoming NULL or non-array leaves the stored value as it is;
     a stored NULL, non-array or empty list yields the incoming; an incoming
     empty list over a non-empty stored one leaves the stored value.
     """
@@ -249,10 +250,15 @@ def sqlite_json_names_union(existing: str | bytes | None, new: str | bytes | Non
     stored = _load(existing) if existing is not None else None
     if not isinstance(stored, list) or not stored:
         return _dump(incoming)
-    if not incoming:
-        return existing
+    by_key = {_element_key(e): e for e in reversed(stored)}
+    merged = [
+        {**old, **{k: v for k, v in e.items() if v is not None}}
+        if isinstance(e, dict) and isinstance(old := by_key.get(_element_key(e)), dict)
+        else e
+        for e in incoming
+    ]
     named = {_element_key(e) for e in incoming}
-    return _dump(incoming + [e for e in stored if _element_key(e) not in named])
+    return _dump(merged + [e for e in stored if _element_key(e) not in named])
 
 
 # (name, argument count, function). All are deterministic, which lets SQLite

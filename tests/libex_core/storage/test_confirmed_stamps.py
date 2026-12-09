@@ -17,11 +17,12 @@ from datetime import datetime, timedelta, timezone
 # Third party
 import pytest
 import pytest_asyncio
-from sqlalchemy import select
+from sqlalchemy import bindparam, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 # Local
+from libex_core.storage import merge
 from libex_core.storage.base import Base
 from libex_core.storage.models import Author, Book, Series
 from libex_core.storage.store import LocalStore
@@ -389,3 +390,34 @@ async def test_a_not_found_series_stamp_touches_only_the_stamp_and_never_backwar
     assert us.confirmed_at is None
     assert us.description == "About"
     assert (await backend.stamp(Series, asin="B0SERIES01", region="uk")).profile_checked_at is None
+
+
+# ============================================================
+# merge.latest ON SQLITE, DIRECTLY
+# ============================================================
+
+@pytest.mark.parametrize("stored, incoming, expected", [
+    (T1, None, T1),   # confirms nothing: the stamp stays, never erased
+    (None, None, None),
+    (None, T1, T1),
+    (T1, T2, T2),
+    (T2, T1, T2),     # an older answer never moves it back
+])
+async def test_latest_on_sqlite_keeps_the_stored_stamp_unless_a_later_one_arrives(stored, incoming, expected):
+    from libex_core.storage.types import UTCDateTime
+
+    store = LocalStore("sqlite+aiosqlite://")
+    await store.upgrade()
+    await store.open()
+    try:
+        async with store.write() as session:
+            await write_series_profile(session, SERIES)
+        async with store.write() as session:
+            await session.execute(update(Series).values(confirmed_at=stored))
+            await session.execute(update(Series).values(
+                confirmed_at=merge.latest(bindparam("incoming", incoming, type_=UTCDateTime()), Series.confirmed_at)
+            ))
+        async with store.session() as session:
+            assert (await session.execute(select(Series.confirmed_at))).scalar_one() == expected
+    finally:
+        await store.close()

@@ -14,7 +14,7 @@ pieces Postgres has and SQLite lacks are swapped for their equivalents (see
 """
 
 # Third party
-from sqlalchemy import JSON, Text, bindparam, case, cast, column, exists, func, select
+from sqlalchemy import JSON, Text, and_, bindparam, case, cast, column, exists, func, select
 from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by
 from sqlalchemy.sql import ColumnElement
 from sqlalchemy.types import Boolean
@@ -287,7 +287,10 @@ def names_union(new_value, existing_col):
     the profile was fetched and Audible listed none.
 
     Names are compared exactly as stored (the `name` key); an element with no
-    name is matched on the whole element.
+    name is matched on the whole element. When an incoming element and a stored
+    one share a name, the result is the stored element overlaid with the
+    incoming element's non-null keys, so an incoming null never erases a stored
+    sub-field (an asin, say) and a new non-null value replaces it.
 
     The trade-off, accepted: a contributor Audible genuinely removes stays
     pinned, because Libex cannot tell a removal from a thinner answer and less
@@ -305,6 +308,30 @@ def names_union(new_value, existing_col):
         .render_derived()
     )
     incoming = func.jsonb_array_elements(new_value).table_valued(column("value", JSONB))
+    ordered = (
+        func.jsonb_array_elements(new_value)
+        .table_valued(column("value", JSONB), with_ordinality="ord")
+        .render_derived()
+    )
+    twin = func.jsonb_array_elements(existing_col).table_valued(column("value", JSONB))
+    match = (
+        select(twin.c.value).where(key(twin.c.value) == key(ordered.c.value)).limit(1).scalar_subquery()
+    )
+    both_objects = and_(func.jsonb_typeof(ordered.c.value) == "object", func.jsonb_typeof(match) == "object")
+    overlaid = (
+        select(
+            func.jsonb_agg(
+                aggregate_order_by(
+                    case(
+                        (both_objects, match.op("||", return_type=JSONB)(func.jsonb_strip_nulls(ordered.c.value))),
+                        else_=ordered.c.value,
+                    ),
+                    ordered.c.ord,
+                )
+            )
+        )
+        .scalar_subquery()
+    )
     missing = (
         select(func.jsonb_agg(aggregate_order_by(stored.c.value, stored.c.ord)))
         .where(~exists().where(key(incoming.c.value) == key(stored.c.value)))
@@ -314,7 +341,7 @@ def names_union(new_value, existing_col):
         (func.coalesce(func.jsonb_typeof(new_value), "") != "array", existing_col),
         (_json_length(existing_col) == 0, new_value),
         (_json_length(new_value) == 0, existing_col),
-        else_=new_value.op("||", return_type=JSONB)(func.coalesce(missing, func.jsonb_build_array())),
+        else_=overlaid.op("||", return_type=JSONB)(func.coalesce(missing, func.jsonb_build_array())),
     )
     on_sqlite = getattr(func, JSON_NAMES_UNION)(existing_col, new_value, type_=JSONDocument)
     return DialectVariant(on_postgres, on_sqlite)

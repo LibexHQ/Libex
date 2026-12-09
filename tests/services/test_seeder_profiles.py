@@ -12,10 +12,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 # Core
-from libex_core.exceptions import AudibleAPIException
+from libex_core.exceptions import AudibleAPIException, NotFoundException
 
 # Services
 from app.services import seeder
+from app.services.audible.authors import profile as author_profile
 
 _GET = "app.services.audible.audible_get"
 _NOW = datetime.now(timezone.utc)
@@ -89,6 +90,45 @@ async def test_an_outage_writes_no_profile_and_stamps_nothing():
     assert stats["errors"] == 1
 
 
+@pytest.mark.asyncio
+async def test_a_gone_series_is_stamped_and_profile_checked_not_an_error():
+    stamp_checked = AsyncMock()
+    upsert = AsyncMock()
+    stamp = AsyncMock()
+    with patch(_GET, new=AsyncMock()), \
+         patch.object(seeder, "fetch_series", new=AsyncMock(side_effect=NotFoundException("gone"))), \
+         patch.object(seeder, "SessionFactory", return_value=_CM(_session([("B0SERIES01",)]))), \
+         patch.object(seeder, "upsert_series_profile", new=upsert), \
+         patch.object(seeder, "stamp_series_profile_checked", new=stamp_checked), \
+         patch.object(seeder, "_stamp_series", new=stamp):
+        stats = await seeder._expand_series("jp", delay=0)
+    stamp.assert_awaited_once_with("B0SERIES01", "jp")
+    assert stamp_checked.await_args.args[1:] == ("B0SERIES01", "jp")
+    upsert.assert_not_awaited()
+    assert stats["errors"] == 0
+
+
+@pytest.mark.asyncio
+async def test_a_malformed_rating_still_discovers_books_and_writes_no_profile():
+    get = AsyncMock(return_value=_answer())
+    upsert = AsyncMock()
+    stamp_checked = AsyncMock()
+    fetch = AsyncMock(return_value=True)
+    with patch(_GET, new=get), \
+         patch.object(seeder, "normalize_series", side_effect=TypeError("bad rating")), \
+         patch.object(seeder, "SessionFactory", return_value=_CM(_session([("B0SERIES01",)]))), \
+         patch.object(seeder, "_get_missing_asins", new=AsyncMock(return_value=["B0BOOK0001"])), \
+         patch.object(seeder, "_fetch_and_persist", new=fetch), \
+         patch.object(seeder, "upsert_series_profile", new=upsert), \
+         patch.object(seeder, "stamp_series_profile_checked", new=stamp_checked), \
+         patch.object(seeder, "_stamp_series", new=AsyncMock()):
+        stats = await seeder._expand_series("jp", delay=0)
+    assert fetch.await_args.args[0] == ["B0BOOK0001"]
+    upsert.assert_not_awaited()
+    stamp_checked.assert_not_awaited()
+    assert stats["books_discovered"] == 1 and stats["errors"] == 0
+
+
 # Section: author profiles
 
 @pytest.mark.parametrize("checked, fetched", [
@@ -132,12 +172,22 @@ async def test_expand_authors_hands_each_authors_own_check_time_and_region():
 async def test_a_db_fallback_answer_stamps_nothing():
     # get_author's DB fallback persists nothing; the stamp rides only on the
     # background persist of an Audible answer.
-    from app.services.audible.authors import profile
-
     persist = MagicMock()
-    with patch.object(profile, "_fetch_author_details", new=AsyncMock(side_effect=AudibleAPIException("down"))), \
-         patch.object(profile, "get_author_from_db", new=AsyncMock(return_value={"asin": "B00AUTHOR1"})), \
-         patch.object(profile, "persist_author_background", new=persist):
-        out = await profile.get_author("B00AUTHOR1", "us", AsyncMock())
+    with patch.object(author_profile, "_fetch_author_details", new=AsyncMock(side_effect=AudibleAPIException("down"))), \
+         patch.object(author_profile, "get_author_from_db", new=AsyncMock(return_value={"asin": "B00AUTHOR1"})), \
+         patch.object(author_profile, "persist_author_background", new=persist):
+        out = await author_profile.get_author("B00AUTHOR1", "us", AsyncMock())
     assert out == {"asin": "B00AUTHOR1"}
     persist.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_sibling_name_rows_of_one_author_fetch_the_profile_once():
+    rows = [(1, "B00AUTHOR1", "A One", None), (2, "B00AUTHOR1", "A Uno", None)]
+    get_author = AsyncMock()
+    with patch.object(seeder, "SessionFactory", return_value=_CM(_session(rows))), \
+         patch.object(seeder, "get_author", new=get_author), \
+         patch.object(seeder, "fetch_author_books_by_name", new=AsyncMock(return_value=([], 0))), \
+         patch.object(seeder, "_stamp_author", new=AsyncMock()):
+        await seeder._expand_authors("br", delay=0)
+    assert get_author.await_count == 1

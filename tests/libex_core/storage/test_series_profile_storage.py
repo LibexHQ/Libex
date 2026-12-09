@@ -156,6 +156,24 @@ async def test_a_stored_null_is_filled_and_an_empty_first_answer_is_kept_as_empt
     assert await _names(backend, key) == ["A"]
 
 
+@pytest.mark.parametrize("key", LISTS)
+async def test_a_same_name_element_with_a_null_subfield_keeps_the_stored_one(backend, key):
+    await _profile(backend, **{key: [{"name": "A", "asin": "B0AAAAAAAA"}, {"name": "B", "asin": "B0BBBBBBBB"}]})
+    await _profile(backend, **{key: [{"name": "A", "asin": None}, {"name": "C", "asin": None}]})
+    assert getattr(await backend.series(), COLUMN[key]) == [
+        {"name": "A", "asin": "B0AAAAAAAA"}, {"name": "C", "asin": None}, {"name": "B", "asin": "B0BBBBBBBB"},
+    ]
+
+
+@pytest.mark.parametrize("key", LISTS)
+async def test_a_same_name_element_with_a_new_value_takes_it_and_other_names_are_untouched(backend, key):
+    await _profile(backend, **{key: [{"name": "A", "asin": "B0AAAAAAAA", "x": 1}, {"name": "B", "asin": "B0BBBBBBBB"}]})
+    await _profile(backend, **{key: [{"name": "B", "asin": "B0NEWNEWNE"}, {"name": "A", "asin": None}]})
+    assert getattr(await backend.series(), COLUMN[key]) == [
+        {"name": "B", "asin": "B0NEWNEWNE"}, {"name": "A", "asin": "B0AAAAAAAA", "x": 1},
+    ]
+
+
 async def test_names_match_exactly_so_a_case_difference_is_a_different_name(backend):
     await _profile(backend, authors=_p("Ann"))
     await _profile(backend, authors=_p("ann"))

@@ -208,17 +208,22 @@ async def _fetch_author_chunk(asins: list[str], region: str, session: AsyncSessi
     return [await authors_service.get_author(asins[0], region, session, use_cache=False)]
 
 
-async def _stamp_series_missing(session: AsyncSession, asin: str, region: str) -> bool:
-    return await db_writer.stamp_series_profile_checked(session, asin, region)
+# Set when a run starts: the author recheck cutoff derives from it, so a row
+# stamped during the run is newer than the cutoff and the walk never meets it
+# again. Unset (a bare query outside a run) falls back to the current time.
+_run_started: datetime | None = None
 
 
-async def _stamp_author_missing(session: AsyncSession, asin: str, region: str) -> bool:
-    return await db_writer.stamp_author_profile_checked(session, asin, region)
+def _begin_run(now: datetime | None = None) -> None:
+    global _run_started
+    _run_started = now or datetime.now(timezone.utc)
 
 
-# Fixed at start: a row stamped during the run is newer than this, so the walk
-# never meets it again.
-_AUTHOR_CUTOFF = datetime.now(timezone.utc) - timedelta(days=AUTHOR_RECHECK_DAYS)
+def _authors_due(now: datetime) -> ColumnElement[bool]:
+    cutoff = now - timedelta(days=AUTHOR_RECHECK_DAYS)
+    return Author.asin.is_not(None) & (
+        Author.profile_checked_at.is_(None) | (Author.profile_checked_at < cutoff)
+    )
 
 
 @dataclass(frozen=True)
@@ -247,7 +252,7 @@ class _Walk:
     """
 
     model: Any
-    missing_filter: ColumnElement[bool] | None
+    missing_filter: ColumnElement[bool] | Callable[[datetime], ColumnElement[bool]] | None
     chunk_size: int
     cursor_prefix: str
     fetch: Callable[[list[str], str, AsyncSession], Awaitable[list]]
@@ -269,14 +274,12 @@ _WALKS: dict[str, _Walk] = {
     MODE_SERIES_PROFILE: _Walk(
         Series, Series.profile_checked_at.is_(None),
         1, "series-profile:", _fetch_series_chunk, series_service, "Refresh: series not found",
-        stamp_not_found=_stamp_series_missing,
+        stamp_not_found=db_writer.stamp_series_profile_checked,
     ),
     MODE_AUTHORS_PROFILE: _Walk(
-        Author,
-        Author.asin.is_not(None)
-        & (Author.profile_checked_at.is_(None) | (Author.profile_checked_at < _AUTHOR_CUTOFF)),
+        Author, _authors_due,
         1, "authors-profile:", _fetch_author_chunk, authors_service, "Refresh: author not found",
-        distinct=True, stamp_not_found=_stamp_author_missing,
+        distinct=True, stamp_not_found=db_writer.stamp_author_profile_checked,
     ),
 }
 
@@ -284,8 +287,11 @@ _WALKS: dict[str, _Walk] = {
 def _scope(stmt, mode: str, cursor: "Cursor | None"):
     """Applies the mode's filter and the keyset condition to a statement."""
     walk = _WALKS[mode]
-    if walk.missing_filter is not None:
-        stmt = stmt.where(walk.missing_filter)
+    condition = walk.missing_filter
+    if callable(condition):
+        condition = condition(_run_started or datetime.now(timezone.utc))
+    if condition is not None:
+        stmt = stmt.where(condition)
     if cursor is not None:
         stmt = stmt.where(_after(cursor, walk.model))
     return stmt
@@ -1088,6 +1094,7 @@ async def _dry_run(cursor: Cursor | None, pages: int, mode: str = MODE_ALL) -> N
     """
     walk = _WALKS[mode]
     chunk_size = walk.chunk_size
+    _begin_run()
     async with AsyncSessionFactory() as session:
         total = await _remaining_books(session, cursor, mode)
         logger.info("Refresh dry run: corpus", extra={
@@ -1122,6 +1129,7 @@ async def _dry_run(cursor: Cursor | None, pages: int, mode: str = MODE_ALL) -> N
 async def _run(cursor: Cursor | None, mode: str = MODE_ALL) -> int:
     walk = _WALKS[mode]
     chunk_size = walk.chunk_size
+    _begin_run()
     _verify_dedicated_proxy()
     _verify_backlog_headroom()
     _raise_process_limits()

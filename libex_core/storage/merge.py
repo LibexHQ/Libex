@@ -20,7 +20,7 @@ from sqlalchemy.sql import ColumnElement
 from sqlalchemy.types import Boolean
 
 # Local
-from libex_core.storage.dialect import JSON_CONTAINS, JSON_MERGE, JSON_NAMES_UNION, DialectVariant
+from libex_core.storage.dialect import JSON_CONTAINS, JSON_MERGE, JSON_NAMES_UNION, JSON_OBJECT_OVERLAY, DialectVariant
 from libex_core.storage.types import JSONDocument, UTCDateTime
 
 # Every character Unicode gives the White_Space property, for the trim's
@@ -356,6 +356,32 @@ def names_union(new_value, existing_col):
         else_=overlaid.op("||", return_type=JSONB)(func.coalesce(missing, func.jsonb_build_array())),
     )
     on_sqlite = getattr(func, JSON_NAMES_UNION)(existing_col, new_value, type_=JSONDocument)
+    return DialectVariant(on_postgres, on_sqlite)
+
+
+def object_overlay(new_value, existing_col):
+    """
+    Merges a flat JSON object (goodreads_ratings) so a thinner answer can
+    update a stored one but never thin it: the result is the stored object
+    overlaid with the incoming object's non-null top-level keys.
+
+    An incoming NULL, a non-object, `{}` or an object whose keys are all null
+    leaves the stored value as it is. A stored NULL or non-object takes the
+    incoming object stripped of its nulls, so a NULL column never becomes `{}`.
+    A partial object updates the keys it carries and keeps the rest. Nested
+    objects are replaced whole, not merged; the shape is flat today.
+
+    coalesce would not do: it takes any non-NULL incoming whole, so `{}` or a
+    partial object replaces a full stored one, which is accepting less.
+    """
+    stripped = func.jsonb_strip_nulls(new_value)
+    on_postgres = case(
+        (func.coalesce(func.jsonb_typeof(new_value), "") != "object", existing_col),
+        (stripped == func.jsonb_build_object(), existing_col),
+        (func.coalesce(func.jsonb_typeof(existing_col), "") != "object", stripped),
+        else_=existing_col.op("||", return_type=JSONB)(stripped),
+    )
+    on_sqlite = getattr(func, JSON_OBJECT_OVERLAY)(existing_col, new_value, type_=JSONDocument)
     return DialectVariant(on_postgres, on_sqlite)
 
 

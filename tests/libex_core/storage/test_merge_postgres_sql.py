@@ -52,6 +52,14 @@ GOLDEN = {
         "(books.audible_extras IS NULL) THEN %(v)s::JSONB WHEN (books.audible_extras @> "
         "%(v)s::JSONB) THEN books.audible_extras ELSE books.audible_extras || %(v)s::JSONB END",
     ),
+    "object_overlay": (
+        merge.object_overlay, DOC, Book.goodreads_ratings,
+        "CASE WHEN (coalesce(jsonb_typeof(%(v)s::JSONB), %(coalesce_1)s) != %(coalesce_2)s) THEN "
+        "books.goodreads_ratings WHEN (jsonb_strip_nulls(%(v)s::JSONB) = jsonb_build_object()) THEN "
+        "books.goodreads_ratings WHEN (coalesce(jsonb_typeof(books.goodreads_ratings), %(coalesce_3)s) "
+        "!= %(coalesce_4)s) THEN jsonb_strip_nulls(%(v)s::JSONB) ELSE books.goodreads_ratings || "
+        "jsonb_strip_nulls(%(v)s::JSONB) END",
+    ),
 }
 
 

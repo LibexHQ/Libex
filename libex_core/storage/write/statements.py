@@ -359,12 +359,14 @@ def _build_book_upsert(insert):
             # not a loss; NULL means the response did not carry the field
             # (another entity's write, a response group left out) and keeps
             # the stored one.
-            "goodreads_ratings": merge.coalesce(
+            # goodreads_ratings overlays instead: a coalesce would let `{}` or
+            # a partial object replace a full stored one.
+            "goodreads_ratings": merge.object_overlay(
                 stmt.excluded.goodreads_ratings, Book.goodreads_ratings
             ),
             "sample_url": merge.answered(stmt.excluded.sample_url, Book.sample_url),
             "is_preview_enabled": merge.coalesce(
-                bindparam("is_preview_enabled"), Book.is_preview_enabled
+                stmt.excluded.is_preview_enabled, Book.is_preview_enabled
             ),
             "publisher": merge.answered(stmt.excluded.publisher, Book.publisher),
             "copyright": merge.answered(stmt.excluded.copyright, Book.copyright),

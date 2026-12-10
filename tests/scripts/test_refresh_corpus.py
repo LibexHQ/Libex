@@ -37,7 +37,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 # Local
 from libex_core.exceptions import AudibleAPIException, NotFoundException
-from libex_core.storage.models import Author, Series
+from libex_core.storage.models import Author, Book, Series
 from libex_core.storage.store import LocalStore
 from tests.scripts.conftest import set_hosted_transport
 from scripts.refresh_corpus import (
@@ -1470,8 +1470,6 @@ PREVIEW_NULL = [("B0PREVNUL1", "de"), ("B0PREVNUL1", "us"), ("B0PREVNUL2", "us")
 
 
 def _preview_book(asin, region, flag):
-    from libex_core.storage.models import Book
-
     stamp = datetime(2026, 1, 1, tzinfo=timezone.utc)
     return Book(
         asin=asin, region=region, title="T", created_at=stamp, updated_at=stamp,

@@ -389,3 +389,48 @@ async def test_a_one_asin_remainder_chunk_with_a_null_product_is_not_fetched_not
     assert {b["asin"] for b in books} == set(wanted[:50])
     assert not_fetched == [wanted[50]]
     assert facts.incomplete_reasons == {REASON_HYDRATION_FAILED}
+
+
+@pytest.mark.parametrize("empty", [{}, {"count": None, "rating": None, "rating_num": None}])
+def test_an_empty_goodreads_object_is_no_answer_and_stays_in_the_extras_quietly(empty, caplog):
+    with caplog.at_level("WARNING", logger="libex"):
+        book = normalize_product(_product(goodreads_ratings=empty), REGION)
+
+    assert book["goodreadsRatings"] is None
+    assert book["audibleExtras"]["goodreads_ratings"] == empty
+    assert not [r for r in caplog.records if r.getMessage().startswith("Audible sent a field")]
+
+
+def test_a_partial_goodreads_object_is_still_served():
+    book = normalize_product(_product(goodreads_ratings={"rating_num": 4.5}), REGION)
+
+    assert book["goodreadsRatings"] == {"rating_num": 4.5}
+    assert "goodreads_ratings" not in (book["audibleExtras"] or {})
+
+
+def test_an_unreadable_preview_field_is_logged_once_per_window_without_its_value(caplog):
+    books_mod._unreadable_field_last_logged.clear()
+    books_mod._unreadable_field_counts.clear()
+    message = "Audible sent a field in a shape Libex cannot carry"
+    with caplog.at_level("WARNING", logger="libex"):
+        for _ in range(3):
+            normalize_product(_product(sample_url={"secret": "value"}), REGION)
+        normalize_product(_product(is_preview_enabled="yes"), REGION)
+        normalize_product(_product(goodreads_ratings="secret"), REGION)
+
+    records = [r for r in caplog.records if r.getMessage() == message]
+    assert sorted(r.field for r in records) == ["goodreads_ratings", "is_preview_enabled", "sample_url"]
+    assert books_mod._unreadable_field_counts["sample_url"] == 2
+    assert all(r.region == REGION for r in records)
+    assert "secret" not in " ".join(f"{r.getMessage()} {r.__dict__!r}" for r in caplog.records)
+
+
+def test_good_preview_values_do_not_warn(caplog):
+    books_mod._unreadable_field_last_logged.clear()
+    with caplog.at_level("WARNING", logger="libex"):
+        normalize_product(
+            _product(sample_url="https://x/s.mp3", is_preview_enabled=True,
+                     goodreads_ratings={"count": "3", "rating": "4", "rating_num": 4}),
+            REGION,
+        )
+    assert not [r for r in caplog.records if r.getMessage().startswith("Audible sent a field")]

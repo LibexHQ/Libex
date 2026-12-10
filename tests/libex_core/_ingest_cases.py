@@ -264,6 +264,28 @@ async def case_series_and_author(store):
         "<p>About it</p><p>More</p>"
     )
 
+    profile = SeriesResponse(
+        asin=SERIES, name="The Series", region="us",
+        authors=[{"name": "A One"}, {"name": "A Two"}], narrators=[{"name": "N One"}],
+        genres=[{"asin": "G1", "name": "Fantasy", "type": "Genres"}],
+        rating=4.5, numRatings=10, numReviews=3,
+    )
+    assert await ingest_series(store, profile, region="us") is True
+    held = (await stored_series(store, SERIES, region="us")).value
+    assert [a.name for a in held.authors] == ["A One", "A Two"]
+    assert [n.name for n in held.narrators] == ["N One"]
+    assert held.genres[0].name == "Fantasy"
+    assert (held.rating, held.numRatings, held.numReviews) == (4.5, 10, 3)
+
+    thinner = SeriesResponse(
+        asin=SERIES, name="The Series", region="us", authors=[{"name": "A One"}],
+    )
+    await ingest_series(store, thinner, region="us")
+    held = (await stored_series(store, SERIES, region="us")).value
+    assert sorted(a.name for a in held.authors) == ["A One", "A Two"]
+    assert [n.name for n in held.narrators] == ["N One"]
+    assert (held.rating, held.numRatings, held.numReviews) == (4.5, 10, 3)
+
     author = AuthorResponse(
         asin=AUTHOR, name=AUTHOR_NAME, region="us", description="Bio", image="http://i",
         genres=[{"asin": "G1", "name": "Fantasy", "type": "Genres"}],

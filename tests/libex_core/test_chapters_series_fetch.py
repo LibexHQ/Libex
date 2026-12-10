@@ -148,7 +148,10 @@ async def test_fetch_series_requests_the_product_path_with_pinned_params():
         "/1.0/catalog/products/B0SERIES01",
         {"response_groups": SERIES_RESPONSE_GROUPS},
     )
-    assert SERIES_RESPONSE_GROUPS == "product_attrs, product_desc, product_extended_attrs"
+    assert SERIES_RESPONSE_GROUPS == (
+        "product_attrs, product_desc, product_extended_attrs, "
+        "contributors, category_ladders, rating"
+    )
 
 
 async def test_fetch_series_returns_the_product_raw():
@@ -455,6 +458,7 @@ def test_normalize_series_omits_both_keys_for_a_product_with_only_the_consumed_k
     out = normalize_series({"asin": "B0SERIES1X", "title": "T", "publisher_summary": "S"}, "us")
     assert list(out) == [
         "asin", "name", "description", "descriptionHtml", "region", "position", "updatedAt",
+        "authors", "narrators", "genres", "rating", "numRatings", "numReviews",
     ]
 
 
@@ -471,7 +475,7 @@ def test_normalize_series_carries_every_other_key_in_audible_extras_verbatim():
         assert consumed not in out["audibleExtras"]
 
 
-def test_normalize_series_records_what_was_withheld():
+def test_normalize_series_leaves_relationships_out_of_the_extras_and_withholds_nothing():
     product = {
         "asin": "B0SERIES1X", "title": "T",
         "relationships": [
@@ -480,8 +484,7 @@ def test_normalize_series_records_what_was_withheld():
         ],
     }
     out = normalize_series(product, "us")
-    assert out["extrasWithheld"] == {"relationships": {"episode": 1}}
-    assert out["audibleExtras"]["relationships"] == [{"relationship_type": "series", "asin": "B0SERIES1X"}]
+    assert "audibleExtras" not in out and "extrasWithheld" not in out
 
 
 def test_normalize_series_reports_a_dropped_blob_as_none_with_the_reason():

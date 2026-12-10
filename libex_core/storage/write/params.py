@@ -55,6 +55,14 @@ def series_params(
         "description_html": series.get("descriptionHtml"),
         "region": region,
         "fetched_description": bool(description),
+        # A series named by a book carries none of these, so all six bind NULL
+        # and the merges leave what a profile fetch stored untouched.
+        "authors": series.get("authors"),
+        "narrators": series.get("narrators"),
+        "genres": series.get("genres"),
+        "rating": series.get("rating"),
+        "num_ratings": series.get("numRatings"),
+        "num_reviews": series.get("numReviews"),
         "audible_extras": series.get("audibleExtras"),
         "extras_withheld": series.get("extrasWithheld"),
         "confirmed_at": now if confirm else None,

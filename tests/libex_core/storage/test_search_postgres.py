@@ -536,8 +536,12 @@ async def test_series_without_a_region_answer_with_the_primary_row(pg):
 async def test_a_series_record_carries_the_stored_fields(pg):
     [found] = await search.search_series_ranked(pg, "Dragon Cycle")
     assert set(found) == {"asin", "name", "description", "descriptionHtml", "region", "position",
-                          "updatedAt", "audibleExtras", "extrasWithheld", "bookCount"}
+                          "updatedAt", "audibleExtras", "extrasWithheld", "bookCount",
+                          "authors", "narrators", "genres", "rating", "numRatings", "numReviews"}
     assert found["position"] is None
+    # _series stores no profile fields, so each reads back as never fetched.
+    for key in ("authors", "narrators", "genres", "rating", "numRatings", "numReviews"):
+        assert found[key] is None, key
     assert found["descriptionHtml"] is None  # the seeded row was never refetched
 
 

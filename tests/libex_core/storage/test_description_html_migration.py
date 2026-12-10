@@ -30,6 +30,7 @@ from libex_core.storage.upgrade import _config, set_foreign_keys
 
 ROOT = Path(__file__).resolve().parents[3]
 REVISION = "a7c3e91d5b24"
+NEXT = "7d0b8ad68d38"  # the head now; this revision is its parent
 CORE_PARENT = "e4a9c7d25b81"
 HOSTED_PARENT = "d9b4f2a67c15"
 
@@ -133,7 +134,7 @@ def test_the_core_revision_goes_back_down_dropping_only_its_columns_and_keeping_
 
 
 def test_the_migrated_core_schema_matches_the_models_for_the_new_columns(engine):
-    _run(engine, REVISION)
+    _run(engine, NEXT)  # the head: the models carry every later column too
     for model in (Book, Series):
         table = model.__table__
         migrated = _columns(engine, table.name)
@@ -152,12 +153,12 @@ def test_the_migrated_core_schema_matches_the_models_for_the_new_columns(engine)
 # BOTH CHAINS
 # ============================================================
 
-def test_each_chain_has_this_revision_as_its_single_head_on_its_own_parent():
+def test_each_chain_has_this_revision_on_its_own_parent_below_the_head():
     core = ScriptDirectory(str(ROOT / "libex_core" / "storage" / "migrations"))
     config = Config(str(ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(ROOT / "migrations"))
     hosted = ScriptDirectory.from_config(config)
-    assert core.get_heads() == [REVISION] and hosted.get_heads() == [REVISION]
+    assert core.get_heads() == [NEXT] and hosted.get_heads() == [NEXT]
     assert core.get_revision(REVISION).down_revision == CORE_PARENT
     assert hosted.get_revision(REVISION).down_revision == HOSTED_PARENT
     assert CORE_PARENT != HOSTED_PARENT
@@ -233,4 +234,4 @@ def test_the_revision_id_is_shared_across_the_chains_and_only_this_one_is():
 
     core = ids(ROOT / "libex_core" / "storage" / "migrations" / "versions")
     hosted = ids(ROOT / "migrations" / "versions")
-    assert core & hosted == {REVISION}
+    assert core & hosted == {REVISION, NEXT}

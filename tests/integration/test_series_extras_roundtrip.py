@@ -50,14 +50,12 @@ async def test_the_stored_series_serves_exactly_the_extras_the_live_dict_carried
         _product(
             language="english",
             nested={"k": ["x", {"y": 1}]},
-            relationships=[
-                {"relationship_type": "series", "asin": ASIN},
-                {"relationship_type": "episode", "asin": "B0EPISODE1"},
-            ],
+            sku="SK123",
+            dirty="a\x00b",
         ),
         REGION,
     )
-    assert live["extrasWithheld"] == {"relationships": {"episode": 1}}
+    assert live["extrasWithheld"] == {"sanitized": {"nulCharacters": 1}}
     await upsert_series_profile(db_session, live)
     db_session.expire_all()
 
@@ -133,10 +131,8 @@ async def test_a_blob_dropped_whole_keeps_the_stored_one(db_session):
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_a_thinner_answer_keeps_the_richer_stored_blob(db_session):
-    rich = {"language": "english", "relationships": [
-        {"relationship_type": "series", "asin": ASIN, "sort": "1"},
-        {"relationship_type": "series", "asin": "B0SERIES2X", "sort": "2"},
-    ]}
+    rich = {"language": "english", "sku": "SK123", "release_date": "2020-01-01",
+            "category_ladders": [{"ladder": [{"id": "1", "name": "Fantasy"}]}]}
     await _write(db_session, _product(**rich))
     await _write(db_session, _product(language="english"))
     assert (await _row(db_session)).audible_extras == rich
@@ -153,12 +149,17 @@ async def test_answers_carrying_different_keys_leave_both(db_session):
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_a_second_withholding_does_not_erase_the_first(db_session):
-    episode = {"relationship_type": "episode", "asin": "B0EPISODE1"}
-    await _write(db_session, _product(relationships=[episode]))
-    deep_free = _product(plain="x", relationships=[], bad="a\x00b")
-    await _write(db_session, deep_free)
+    await _write(db_session, _product(plain="x", first_bad="a\x00b"))
+    deep = cur = {}
+    for _ in range(40):
+        cur["d"] = {}
+        cur = cur["d"]
+    dropped = normalize_series(_product(deep=deep), REGION)
+    assert list(dropped["extrasWithheld"]) == ["audibleExtras"]
+    await upsert_series_profile(db_session, dropped)
+    db_session.expire_all()
     withheld = (await _row(db_session)).extras_withheld
-    assert withheld == {"relationships": {"episode": 1}, "sanitized": {"nulCharacters": 1}}
+    assert withheld == {"sanitized": {"nulCharacters": 1}, **dropped["extrasWithheld"]}
 
 
 @pytest.mark.integration

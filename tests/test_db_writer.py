@@ -25,6 +25,7 @@ from app.services.db.persist_queue import (
     _PERSIST_CHUNK_SIZE,
     persist_author_books_cache_background,
 )
+from app.services.db import writer
 from app.services.db.writer import (
     _BLANK_CHARS,
     _BOOK_UPSERT,
@@ -1712,7 +1713,6 @@ def test_a_series_profile_with_a_region_returns_its_asin_and_logs_the_write(capl
 
 @pytest.mark.parametrize("confirm", [True, False])
 def test_the_hosted_writers_hand_confirm_to_the_shared_writers(confirm):
-    from app.services.db import writer
 
     session = AsyncMock()
     book = {"asin": "B0STAMP001", "region": "us", "title": "T"}
@@ -1734,7 +1734,6 @@ def test_the_hosted_writers_hand_confirm_to_the_shared_writers(confirm):
 
 
 def test_the_hosted_writers_stamp_nothing_unless_asked():
-    from app.services.db import writer
 
     session = AsyncMock()
     with patch.object(writer._books, "write_books", new=AsyncMock()) as books, \
@@ -1752,3 +1751,24 @@ def test_the_hosted_writers_stamp_nothing_unless_asked():
 
     for mock in (books, series, authors, track):
         assert mock.await_args.kwargs["confirm"] is False
+
+
+@pytest.mark.parametrize("name", [None, "", "   "])
+def test_an_author_profile_with_no_usable_name_writes_nothing_and_does_not_raise(name):
+
+    session = AsyncMock()
+    with patch.object(writer._entities, "write_author_profile", new=AsyncMock()) as authors:
+        asyncio.run(writer.upsert_author_profile(
+            session, {"asin": "B0AUTHOR01", "name": name, "region": "us"}
+        ))
+    authors.assert_not_awaited()
+
+
+def test_an_author_profile_with_a_name_is_still_written():
+
+    session = AsyncMock()
+    with patch.object(writer._entities, "write_author_profile", new=AsyncMock()) as authors:
+        asyncio.run(writer.upsert_author_profile(
+            session, {"asin": "B0AUTHOR01", "name": " A ", "region": "us"}
+        ))
+    authors.assert_awaited_once()

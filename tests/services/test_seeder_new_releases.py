@@ -20,6 +20,7 @@ without real HTTP or DB.
 """
 
 # Standard library
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
 
 # Third party
@@ -29,6 +30,8 @@ import pytest
 from app.services import seeder
 
 _AUDIBLE_GET = "app.services.audible.audible_get"
+
+_FRESH = datetime.now(timezone.utc)  # a recent profile check: no profile fetch
 
 
 def _product(asin, days_offset, title=None):
@@ -407,7 +410,7 @@ async def test_expand_authors_unpacks_book_asins_tuple_not_bare_list():
     a (list, int) tuple instead of a flat ASIN list."""
     from unittest.mock import MagicMock
 
-    fake_authors = [(1, "B000AUTHOR1", "Frank Herbert")]
+    fake_authors = [(1, "B000AUTHOR1", "Frank Herbert", _FRESH)]
     author_select_result = MagicMock()
     author_select_result.fetchall.return_value = fake_authors
     select_session = AsyncMock()

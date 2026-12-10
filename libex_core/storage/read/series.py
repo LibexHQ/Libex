@@ -28,6 +28,13 @@ def series_to_dict(s: Series) -> dict[str, Any]:
         "region": s.region,
         "position": None,
         "updatedAt": s.updated_at.isoformat() if s.updated_at else None,
+        # NULL stays None: null means the series' own record was never fetched.
+        "authors": s.profile_authors,
+        "narrators": s.narrators,
+        "genres": s.genres,
+        "rating": s.rating,
+        "numRatings": s.num_ratings,
+        "numReviews": s.num_reviews,
         "audibleExtras": s.audible_extras,
         "extrasWithheld": s.extras_withheld,
     }

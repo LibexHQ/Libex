@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 # Local
 from libex_core.storage import merge
-from libex_core.storage.models import Author, Book, Genre, Narrator, Track, author_genre
+from libex_core.storage.models import Author, Book, Genre, Narrator, Series, Track, author_genre
 from libex_core.storage.write.params import series_params
 from libex_core.storage.write.statements import statements_for
 from libex_core.storage.write.support import (
@@ -144,6 +144,59 @@ async def write_series_profile(
     await lock_asins(session, "series", [params["asin"]], dialect=dialect)
     await session.execute(statements_for(dialect).series_upsert, [params])
     return asin
+
+
+async def stamp_series_profile_checked(
+    session: AsyncSession,
+    asin: str,
+    region: str,
+    *,
+    at: datetime | None = None,
+) -> bool:
+    """
+    Records that Audible was asked for this series' profile just now and
+    answered not-found, so a gone series is not requested on every run.
+
+    Touches profile_checked_at alone, forward only, on the row already stored
+    for the region: no content changes and no row is created. Returns whether
+    a row was stamped.
+    """
+    stamp = merge.stamp_bind("stamp")
+    result = await session.execute(
+        update(Series)
+        .where(Series.asin == asin, Series.region == region)
+        .values(profile_checked_at=merge.latest(stamp, Series.profile_checked_at))
+        .execution_options(synchronize_session=False),
+        {"stamp": at or utc_now()},
+    )
+    return result.rowcount > 0
+
+
+async def stamp_author_profile_checked(
+    session: AsyncSession,
+    asin: str,
+    region: str,
+    *,
+    at: datetime | None = None,
+) -> bool:
+    """
+    Records that the Audible profile for this author asin in this region was
+    checked, on every row stored for the pair (an author asin can sit under
+    several names). Used for a not-found answer, and by write_author_profile
+    for a confirmed one.
+
+    Touches profile_checked_at alone, forward only: no content changes and no
+    row is created. Returns whether a row was stamped.
+    """
+    stamp = merge.stamp_bind("stamp")
+    result = await session.execute(
+        update(Author)
+        .where(Author.asin == asin, Author.region == region)
+        .values(profile_checked_at=merge.latest(stamp, Author.profile_checked_at))
+        .execution_options(synchronize_session=False),
+        {"stamp": at or utc_now()},
+    )
+    return result.rowcount > 0
 
 
 # ============================================================
@@ -381,6 +434,7 @@ async def write_author_profile(
         image=data.get("image"),
         fetched_description=True,
         confirmed_at=confirmed,
+        profile_checked_at=confirmed,
         created_at=utc_now(),
         updated_at=utc_now(),
     ).on_conflict_do_update(
@@ -396,12 +450,18 @@ async def write_author_profile(
             "image": merge.answered(data.get("image"), Author.image),
             "fetched_description": True,
             "confirmed_at": merge.latest(confirmed, Author.confirmed_at),
+            "profile_checked_at": merge.latest(confirmed, Author.profile_checked_at),
             "updated_at": utc_now(),
         },
     ).returning(Author.id)
     result = await session.execute(stmt, {"confirmed_at": now if confirm else None})
     row = result.fetchone()
     author_id = row[0] if row else None
+
+    # The check is of the asin in the region, not of one spelling of the name,
+    # so a sibling row under a localized or variant name is stamped with it.
+    if confirm:
+        await stamp_author_profile_checked(session, asin, region, at=now)
 
     # Author genres -- additive, never delete
     if author_id and data.get("genres"):

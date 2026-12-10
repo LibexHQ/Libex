@@ -635,6 +635,56 @@ class SeriesResponse(BaseModel):
             "something was withheld; null otherwise."
         ),
     )
+    authors: list[AuthorRefResponse] | None = Field(
+        default=None,
+        description=(
+            "The authors Audible lists on the series' own record. Null means "
+            "that record has not been fetched yet, or this response did not "
+            "carry it; an empty list means Audible listed none. Audible sends "
+            "a name only here, so asin is null on every entry."
+        ),
+    )
+    narrators: list[NarratorResponse] | None = Field(
+        default=None,
+        description=(
+            "The narrators Audible lists on the series' own record. Null "
+            "means that record has not been fetched yet, or this response "
+            "did not carry it; an empty list means Audible listed none. "
+            "Entries carry a name only."
+        ),
+    )
+    genres: list[GenreResponse] | None = Field(
+        default=None,
+        description=(
+            "The genres Audible lists on the series' own record. Null means "
+            "that record has not been fetched yet, or this response did not "
+            "carry it; an empty list means Audible listed none."
+        ),
+    )
+    rating: float | None = Field(
+        default=None,
+        description=(
+            "The series rating as Audible sends it. Often zero on series; "
+            "served as sent. Null means not fetched or not carried, and is "
+            "not the same as zero."
+        ),
+    )
+    numRatings: int | None = Field(
+        default=None,
+        description=(
+            "The number of ratings Audible reports for the series, as sent. "
+            "Often zero on series. Null means not fetched or not carried, "
+            "and is not the same as zero."
+        ),
+    )
+    numReviews: int | None = Field(
+        default=None,
+        description=(
+            "The number of reviews Audible reports for the series, as sent. "
+            "Often zero on series. Null means not fetched or not carried, "
+            "and is not the same as zero."
+        ),
+    )
 
 
 class SeriesSearchResponse(SeriesResponse):

@@ -16,15 +16,17 @@ import pytest
 from app.services.audible.books import get_books_by_asins
 from libex_core.audible.books import (
     _best_image,
-    _parse_authors,
-    _parse_narrators,
     _parse_series,
-    _parse_genres,
     _parse_plans,
     _parse_release_date,
     filter_products as _filter_products,
     normalize_product as _normalize_product,
     settle_flags as _settle_flags,
+)
+from libex_core.audible._product_fields import (
+    _parse_authors,
+    _parse_genres,
+    _parse_narrators,
 )
 from app.services.cache.manager import book_key
 from app.core.response_headers import (
@@ -165,7 +167,7 @@ MALFORMED_ASINS = [
 def test_parse_authors_flags_an_asin_that_is_not_asin_shaped(junk_asin):
     """A value that is not ASIN-shaped is recognised and warned about."""
     product = {"asin": "B0DKQBH3CR", "authors": [{"name": "Author", "asin": junk_asin}]}
-    with patch("libex_core.audible.books.logger") as mock_logger:
+    with patch("libex_core.audible._product_fields.logger") as mock_logger:
         _parse_authors(product, "us")
 
     messages = [c.args[0] for c in mock_logger.warning.call_args_list]
@@ -192,7 +194,7 @@ def test_parse_authors_logs_the_malformed_asin():
     product = {"asin": "B0DKQBH3CR", "authors": [
         {"name": "Trinka Enell", "asin": "Trinka Enell"},
     ]}
-    with patch("libex_core.audible.books.logger") as mock_logger:
+    with patch("libex_core.audible._product_fields.logger") as mock_logger:
         _parse_authors(product, "us")
 
     calls = [
@@ -210,7 +212,7 @@ def test_parse_authors_logs_the_malformed_asin():
 def test_parse_authors_logs_nothing_for_an_author_with_no_asin():
     """An absent asin is ordinary catalogue data, not a malformed value."""
     product = {"asin": "B0DKQBH3CR", "authors": [{"name": "Heinrich Heine"}]}
-    with patch("libex_core.audible.books.logger") as mock_logger:
+    with patch("libex_core.audible._product_fields.logger") as mock_logger:
         result = _parse_authors(product, "us")
 
     assert result[0]["asin"] is None
@@ -227,7 +229,7 @@ def test_parse_authors_leaves_a_lowercased_asin_alone():
     product = {"asin": "B00PLR8OQO", "authors": [
         {"name": "Johann Wolfgang von Goethe", "asin": "B001kioieu"},
     ]}
-    with patch("libex_core.audible.books.logger") as mock_logger:
+    with patch("libex_core.audible._product_fields.logger") as mock_logger:
         result = _parse_authors(product, "de")
 
     assert result[0]["asin"] == "B001kioieu"
@@ -237,7 +239,7 @@ def test_parse_authors_leaves_a_lowercased_asin_alone():
 def test_parse_authors_keeps_a_well_formed_asin_untouched():
     """The common case is unchanged by the shape check."""
     product = {"asin": "B0TEST0001", "authors": [{"name": "Frank Herbert", "asin": "B000APF21M"}]}
-    with patch("libex_core.audible.books.logger") as mock_logger:
+    with patch("libex_core.audible._product_fields.logger") as mock_logger:
         result = _parse_authors(product, "us")
 
     assert result[0]["asin"] == "B000APF21M"
@@ -247,7 +249,7 @@ def test_parse_authors_keeps_a_well_formed_asin_untouched():
 def test_parse_authors_keeps_an_isbn_keyed_asin():
     """An all-digit identifier is ASIN-shaped and is not a malformed value."""
     product = {"asin": "0008433844", "authors": [{"name": "J. R. R. Tolkien", "asin": "0008433844"}]}
-    with patch("libex_core.audible.books.logger") as mock_logger:
+    with patch("libex_core.audible._product_fields.logger") as mock_logger:
         result = _parse_authors(product, "uk")
 
     assert result[0]["asin"] == "0008433844"
@@ -257,7 +259,7 @@ def test_parse_authors_keeps_an_isbn_keyed_asin():
 def test_parse_authors_logs_the_over_long_asin_it_still_nulls():
     """The >12-character ceiling predates the check and keeps nulling."""
     product = {"asin": "B0TEST0001", "authors": [{"name": "Author", "asin": "TOOLONGASIN123"}]}
-    with patch("libex_core.audible.books.logger") as mock_logger:
+    with patch("libex_core.audible._product_fields.logger") as mock_logger:
         result = _parse_authors(product, "us")
 
     assert result[0]["asin"] is None
@@ -274,7 +276,7 @@ def test_parse_authors_flags_malformed_asins_in_every_region(region):
         {"name": "Vitor Peçanha", "asin": "25A7anha"},
         {"name": "Frank Herbert", "asin": "b000apf21m"},
     ]}
-    with patch("libex_core.audible.books.logger") as mock_logger:
+    with patch("libex_core.audible._product_fields.logger") as mock_logger:
         result = _parse_authors(product, region)
 
     assert result[0]["asin"] == "25A7anha"

@@ -195,6 +195,18 @@ async def ingest_series(
         "name": series.name,
         "description": series.description,
         "descriptionHtml": series.descriptionHtml,
+        # Lists go in as plain dicts; None stays None so it never clears a stored one.
+        **{
+            key: None if value is None else [item.model_dump() for item in value]
+            for key, value in (
+                ("authors", series.authors),
+                ("narrators", series.narrators),
+                ("genres", series.genres),
+            )
+        },
+        "rating": series.rating,
+        "numRatings": series.numRatings,
+        "numReviews": series.numReviews,
         "region": region,
         "audibleExtras": series.audibleExtras,
         "extrasWithheld": series.extrasWithheld,

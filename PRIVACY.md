@@ -192,11 +192,11 @@ that can be searched by name. Some are worth describing individually:
   this point, so they cannot carry free text, and the line holds nothing about
   who asked.
 - **Problems with individual titles.** If data from Audible can't be parsed or
-  stored, a warning names that title's ASIN, sometimes its region, and the kind
-  of problem. It does not include the value that caused the problem, except
-  for a malformed author ASIN: that value and the author's name, both from
-  Audible's catalogue, are logged, or `REDACTED` if either doesn't look like a
-  short catalogue entry.
+  stored, a warning names that title's or series' ASIN, sometimes its region,
+  and the kind of problem. It does not include the value that caused the
+  problem, except for a malformed author ASIN: that value and the author's
+  name, both from Audible's catalogue, are logged, or `REDACTED` if either
+  doesn't look like a short catalogue entry.
 - **Database failures.** Many name the item being read in its own field
   (`asin`, `author_asin`, `series_asin`, `plan_name` or `sku_group`), which
   repeats part of a path the request line already records. They include the
@@ -429,8 +429,10 @@ involved. It is published on PyPI as `libex-core`. This section describes the
 source as it currently stands; releases are listed in
 `libex_core/CHANGELOG.md`, and an older release may differ from it. The
 behaviour described is in `libex_core/audible/client.py`, with the logging of
-individual titles in `libex_core/audible/books.py` and
-`libex_core/audible/extras.py`, searching in `libex_core/audible/search.py`,
+individual titles in `libex_core/audible/books.py`,
+`libex_core/audible/series.py`, `libex_core/audible/_product_fields.py` and
+`libex_core/audible/extras.py`,
+searching in `libex_core/audible/search.py`,
 author lookups in `libex_core/audible/authors/`, browsing new releases,
 coming soon and categories in `libex_core/audible/releases.py`, the lookup
 functions in `libex_core/lookup/`, the optional storage in
@@ -689,7 +691,7 @@ The library is built around preventing that from happening by accident:
   - closing a stale connection fails (debug): a traceback;
   - request throttled or degraded by Audible: status, region, API path (with the ASIN when one title, series or author is looked up), pool, attempt count, the wait Audible asked for;
   - Audible answered with something that is not JSON (warning): status, region, API path (with the ASIN when one title, series or author is looked up), the kind of error and the size of the answer in bytes; none of the answer itself;
-  - malformed author ASIN: title ASIN, region, the malformed value, the author's name;
+  - malformed author ASIN: title or series ASIN, region, the malformed value, the author's name;
   - unreadable subscription plans: title ASIN, a count;
   - a title's content type, description or summary, or a series' summary, that is not text (warning): title or series ASIN, region, which of those fields it was and, for a title, a count; none of the value;
   - extra data cleaned up or held back: title or series ASIN, region, the reason, a count and, if oversized, its size; none of the data itself;

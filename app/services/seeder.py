@@ -49,12 +49,17 @@ from app.core.response_headers import ResponseFacts
 
 # Core
 from libex_core.audible.releases import fetch_catalog_genres
+from libex_core.audible.series import fetch_series, normalize_series
+from libex_core.exceptions import NotFoundException
+from libex_core.log_safety import safe_asin_for_log
 
 # Services
 from app.services.audible.authors import fetch_author_books_by_name
+from app.services.audible.authors.profile import get_author
 from app.services.audible.books import fetch_and_store_chapters, get_books_by_asins
 from app.services.db import persist_queue
 from app.services.db.persist_queue import PersistOutcome
+from app.services.db.writer import stamp_series_profile_checked, upsert_series_profile
 
 logger = get_logger()
 settings = get_settings()
@@ -62,6 +67,10 @@ settings = get_settings()
 SessionFactory = async_sessionmaker(engine, expire_on_commit=False)
 
 SEED_STALE_DAYS = 7
+
+# An author profile (bio, image) is re-fetched per region once its last
+# confirmed fetch is older than this.
+AUTHOR_PROFILE_STALE_DAYS = 30
 
 # How far past its release date a book stays in the refresh rotation. Read by
 # REFRESH_TIERS' post-release tiers and by _select_refresh_asins' outer bound;
@@ -141,6 +150,35 @@ async def _stamp_author(author_id: int) -> None:
             update(Author).where(Author.id == author_id).values(last_seeded_at=_now())
         )
         await session.commit()
+
+
+async def _refresh_author_profile(
+    author_asin: str, region: str, checked_at: datetime | None, delay: float
+) -> None:
+    """
+    Fetches an author's profile in this region when it was never confirmed or
+    was last confirmed over AUTHOR_PROFILE_STALE_DAYS ago. get_author stamps
+    profile_checked_at only through the persist of an Audible answer; its DB
+    fallback on an outage writes nothing, so nothing is stamped then. A
+    failure here is logged and never fails the author's expansion.
+    """
+    cutoff = _now() - timedelta(days=AUTHOR_PROFILE_STALE_DAYS)
+    if checked_at is not None and checked_at >= cutoff:
+        return
+    try:
+        async with SessionFactory() as session:
+            await get_author(author_asin, region, session, use_cache=False)
+    except NotFoundException:
+        logger.info(
+            "Seeder: author profile not found in this region",
+            extra={"author_asin": author_asin, "region": region},
+        )
+    except Exception as e:
+        logger.warning(
+            "Seeder: author profile fetch failed",
+            extra={"author_asin": author_asin, "region": region, "error": str(e)},
+        )
+    await asyncio.sleep(delay)
 
 
 async def _stamp_series(series_asin: str, region: str) -> None:
@@ -276,7 +314,7 @@ async def _expand_authors(region: str, delay: float) -> dict[str, int]:
 
     async with SessionFactory() as session:
         result = await session.execute(
-            select(Author.id, Author.asin, Author.name)
+            select(Author.id, Author.asin, Author.name, Author.profile_checked_at)
             .where(
                 Author.asin.isnot(None),
                 Author.name.isnot(None),
@@ -297,8 +335,15 @@ async def _expand_authors(region: str, delay: float) -> dict[str, int]:
         extra={"total": total, "region": region},
     )
 
-    for author_id, author_asin, author_name in authors:
+    # Sibling name rows share one (asin, region) profile, and every row carries
+    # the same stale snapshot, so ask for each profile once per pass.
+    profiles_asked: set[tuple[str, str]] = set()
+
+    for author_id, author_asin, author_name, profile_checked_at in authors:
         try:
+            if (author_asin, region) not in profiles_asked:
+                profiles_asked.add((author_asin, region))
+                await _refresh_author_profile(author_asin, region, profile_checked_at, delay)
             facts = ResponseFacts()
             outcome = NameWalkOutcome()
             book_asins, _ = await fetch_author_books_by_name(
@@ -419,14 +464,52 @@ async def _expand_series(region: str, delay: float) -> dict[str, int]:
 
     for series_asin in series_asins:
         try:
-            path = f"/1.0/catalog/products/{series_asin}"
-            params = {"response_groups": "relationships"}
-            data = await audible_get(region, path, params)
+            try:
+                product = await fetch_series(
+                    audible_get, series_asin, region, with_relationships=True
+                )
+            except NotFoundException:
+                # Terminal: Audible no longer has this series. Stamp it so it
+                # is not asked again this window, and mark the profile checked
+                # so the refresh walk skips it too. Not an error.
+                logger.info(
+                    "Seeder: series not found, stamping as checked",
+                    extra={"series_asin": safe_asin_for_log(series_asin), "region": region},
+                )
+                await _stamp_series(series_asin, region)
+                async with SessionFactory() as session:
+                    await stamp_series_profile_checked(session, series_asin, region)
+                stats["series_processed"] += 1
+                await asyncio.sleep(delay)
+                continue
             await asyncio.sleep(delay)
             await asyncio.sleep(0)
 
-            product = data.get("product", {})
             relationships = product.get("relationships", [])
+
+            # The profile comes from the same answer. Written through the same
+            # writer a series fetch uses, awaited here rather than queued, so a
+            # write that did not land is seen and the series left stale. A
+            # profile that cannot be parsed must not stop book discovery: only
+            # the profile write is skipped, and the series is still stamped
+            # since the discovery below completes.
+            profile_written = True
+            try:
+                profile = normalize_series(product, region)
+            except TypeError as e:
+                logger.warning(
+                    "Seeder: series profile not parseable, skipping its write",
+                    extra={
+                        "series_asin": safe_asin_for_log(series_asin),
+                        "region": region,
+                        "error": str(e),
+                    },
+                )
+            else:
+                async with SessionFactory() as session:
+                    profile_written = await upsert_series_profile(
+                        session, profile, confirm=True
+                    )
 
             book_asins = [
                 r["asin"] for r in relationships
@@ -447,7 +530,13 @@ async def _expand_series(region: str, delay: float) -> dict[str, int]:
                         extra={"series_asin": series_asin, "new_books": len(missing)},
                     )
 
-            if persisted:
+            if not profile_written:
+                logger.warning(
+                    "Seeder: not stamping series — its profile was not written, "
+                    "will retry next cycle",
+                    extra={"series_asin": series_asin, "region": region},
+                )
+            elif persisted:
                 await _stamp_series(series_asin, region)
                 stats["series_processed"] += 1
             else:

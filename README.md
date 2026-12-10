@@ -370,6 +370,8 @@ what a task actually did.
 
 **HTML content:** `description` and `summary` on book responses, `description` on series responses and `description` on author responses are plain text, with line breaks kept and the HTML removed. Book responses also carry `descriptionHtml` (the short description) and `summaryHtml` (the long publisher description), and series responses carry `descriptionHtml`, each exactly as Audible sent it, unvalidated and unsanitized, so encode or sanitize it before you render it. They are `null` until that record is next fetched from Audible. Authors have no HTML field, because Audible sends plain-text bios.
 
+**Series profile:** series responses also carry `authors`, `narrators`, `genres`, `rating`, `numRatings` and `numReviews`, taken from the series' own Audible record. They are `null` until that record has been fetched, and `[]` when Audible listed none, so `null` means "not known yet", not "none". Series authors and narrators come as names only, with `asin` always `null`. Audible often sends `0` for the rating counts on series, and I return it as sent.
+
 **Image URLs:** Cover image URLs are returned with Audible size suffixes stripped, giving you the base high-resolution image URL.
 
 **ASIN validation:** All ASIN parameters are validated against Audible's 10-character alphanumeric format. Invalid ASINs return a 404 with a clear error message.

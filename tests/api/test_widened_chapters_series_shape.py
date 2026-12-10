@@ -67,7 +67,10 @@ SERIES_BEFORE = {
 }
 
 NEW_CHAPTER_KEYS = ("contentReference", "contentUrl", "audibleExtras", "extrasWithheld")
-NEW_SERIES_KEYS = ("descriptionHtml", "audibleExtras", "extrasWithheld")
+NEW_SERIES_KEYS = (
+    "descriptionHtml", "audibleExtras", "extrasWithheld",
+    "authors", "narrators", "genres", "rating", "numRatings", "numReviews",
+)
 
 
 @pytest.fixture
@@ -195,7 +198,7 @@ async def test_series_body_carries_the_new_keys_as_null_when_audible_sent_nothin
     assert body["audibleExtras"] is None and body["extrasWithheld"] is None
 
 
-async def test_series_body_surfaces_audible_extras_and_withheld(client):
+async def test_series_body_surfaces_audible_extras_without_relationships(client):
     raw = json.loads(json.dumps(SERIES_RAW))
     raw["product"]["language"] = "english"
     raw["product"]["relationships"] = [
@@ -205,8 +208,8 @@ async def test_series_body_surfaces_audible_extras_and_withheld(client):
     body = (await _get_series(client, raw)).json()
     assert _without(body, NEW_SERIES_KEYS) == SERIES_BEFORE
     assert body["audibleExtras"]["language"] == "english"
-    assert body["audibleExtras"]["relationships"] == [{"relationship_type": "series", "asin": SERIES_ASIN}]
-    assert body["extrasWithheld"] == {"relationships": {"episode": 1}}
+    assert "relationships" not in body["audibleExtras"]
+    assert body["extrasWithheld"] is None
 
 
 async def test_a_cached_series_entry_without_the_html_twin_is_served_with_it_null(client):

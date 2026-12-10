@@ -14,6 +14,12 @@ import logging
 from typing import Any
 
 # Core
+from libex_core.audible._product_fields import (
+    _parse_authors,
+    _parse_genres,
+    _parse_narrators,
+    _parse_rating,
+)
 from libex_core.audible.client import AudibleGet, validate_region, validated_asin
 from libex_core.audible.extras import build_extras
 from libex_core.exceptions import AudibleAPIException, NotFoundException
@@ -24,25 +30,40 @@ logger = logging.getLogger("libex")
 
 SERIES_PATH = "/1.0/catalog/products/{asin}"
 
-SERIES_RESPONSE_GROUPS = "product_attrs, product_desc, product_extended_attrs"
+SERIES_RESPONSE_GROUPS = (
+    "product_attrs, product_desc, product_extended_attrs, "
+    "contributors, category_ladders, rating"
+)
 SERIES_BOOKS_RESPONSE_GROUPS = "relationships"
 
 SERIES_SEARCH_PATH = "/1.0/catalog/products"
 SERIES_SEARCH_RESPONSE_GROUPS = "relationships"
 SERIES_SEARCH_NUM_RESULTS = 10
 
-# Keys of a series product that normalize_series reproduces as first-class
-# fields. Everything else the three response groups return rides in
-# audibleExtras, the same blob a book's unreproduced keys do.
+# Keys of a series product that normalize_series consumes. Everything else the
+# response groups return rides in audibleExtras, the same blob a book's
+# unreproduced keys do. authors, narrators, category_ladders and rating are
+# deliberately not here: their parsers drop what cannot be published, so the
+# raw keys reach audibleExtras whole.
+# publisher_name is not promoted to a field: series carry an internal
+# series-advisor placeholder there, so it stays in audibleExtras.
 _SERIES_CONSUMED = frozenset({"asin", "title", "publisher_summary"})
+
+# Withheld from audibleExtras without being consumed. Three reasons: the live
+# /series route never requests the group, so the blob would depend on which
+# path wrote the row (extras_union never removes a key); the 64 KiB extras cap
+# would withhold the whole blob for a long series; and the member books are
+# already served in order by /series/{asin}/books, where only an entry carrying
+# an asin as a product becomes a book.
+_SERIES_NOT_EXTRAS = frozenset({"relationships"})
 
 
 def normalize_series(product: dict, region: str) -> dict[str, Any]:
     """
     Normalizes raw Audible product data into Libex series format.
 
-    Every key of the product beyond asin, title and publisher_summary is
-    carried in audibleExtras, built the way a book's is (build_extras), with
+    Every key of the product beyond asin, title and publisher_summary, except
+    relationships, is carried in audibleExtras, built the way a book's is (build_extras), with
     extrasWithheld recording anything that had to be left out of it. Both
     appear only when there is something to say, so a product that carries
     only the three consumed keys normalizes exactly as it did before. A
@@ -72,11 +93,18 @@ def normalize_series(product: dict, region: str) -> dict[str, Any]:
         "region": region,
         "position": None,
         "updatedAt": None,
+        # None is "not fetched", a list (possibly empty) is what Audible said:
+        # a relationships-only payload carries none of these keys.
+        "authors": _parse_authors(product, region) if "authors" in product else None,
+        "narrators": _parse_narrators(product) if "narrators" in product else None,
+        "genres": _parse_genres(product) if "category_ladders" in product else None,
+        **_parse_rating(product),
     }
 
     passthrough = {
         k: v for k, v in product.items()
-        if k not in _SERIES_CONSUMED or (k == "publisher_summary" and unreadable)
+        if k not in _SERIES_NOT_EXTRAS
+        and (k not in _SERIES_CONSUMED or (k == "publisher_summary" and unreadable))
     }
     if passthrough:
         extras, withheld = build_extras(passthrough, product.get("asin") or "", region)
@@ -86,7 +114,9 @@ def normalize_series(product: dict, region: str) -> dict[str, Any]:
     return series
 
 
-async def fetch_series(get: AudibleGet, asin: str, region: str) -> dict[str, Any]:
+async def fetch_series(
+    get: AudibleGet, asin: str, region: str, *, with_relationships: bool = False
+) -> dict[str, Any]:
     """
     Fetches a series' own product from Audible, through `get`, and returns it
     as Audible sent it.
@@ -102,14 +132,20 @@ async def fetch_series(get: AudibleGet, asin: str, region: str) -> dict[str, Any
     answer and an outage, not an absence. Transient failures surface as
     AudibleAPIException from `get` and are the caller's to retry.
 
+    with_relationships adds the relationships group to the one request, for a
+    caller that wants the member list and the profile from a single answer.
+
     Raises RegionException for a region that is not one of the eleven, and
     ValueError for a value that is not an ASIN -- before anything is sent.
     """
     region = validate_region(region)
     asin = validated_asin(asin)
     path = SERIES_PATH.format(asin=asin)
+    groups = SERIES_RESPONSE_GROUPS
+    if with_relationships:
+        groups = f"{groups}, {SERIES_BOOKS_RESPONSE_GROUPS}"
     params = {
-        "response_groups": SERIES_RESPONSE_GROUPS,
+        "response_groups": groups,
     }
     data = await get(region, path, params)
 

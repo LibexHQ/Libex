@@ -1299,7 +1299,7 @@ BLANK_GUARDED_COLUMNS = [
     "title", "subtitle", "publisher", "copyright", "isbn", "language",
     "image", "book_format", "content_type", "content_delivery_type",
     "episode_number", "episode_type", "sku", "sku_group",
-    "publication_name", "product_state",
+    "publication_name", "product_state", "sample_url",
 ]
 
 

@@ -95,6 +95,9 @@ def _make_book(asin="B08G9PRS1K", title="Test Book", region="us"):
     b.summary = "A summary."
     b.description_html = "<p>A description.</p>"
     b.summary_html = "<p>A summary.</p>"
+    b.goodreads_ratings = None
+    b.sample_url = None
+    b.is_preview_enabled = None
     b.publisher = "Test Publisher"
     b.copyright = None
     b.isbn = "9780000000000"
@@ -364,6 +367,25 @@ async def test_get_book_from_db_serves_the_stored_html_twins_beside_the_plain_te
     assert result["descriptionHtml"] == "<p>A description.</p>"
     assert result["summaryHtml"] == "<p>A summary.</p>"
     assert (result["description"], result["summary"]) == ("A description.", "A summary.")
+
+
+@pytest.mark.asyncio
+async def test_get_book_from_db_serves_the_goodreads_sample_and_preview_fields():
+    book = _make_book()
+    book.goodreads_ratings = {"count": "395,108 ratings", "rating": "4.0 on", "rating_num": 4.0}
+    book.sample_url = "https://samples.example/a.mp3"
+    book.is_preview_enabled = False
+    result = await get_book_from_db(_make_session_with_book(book), "B08G9PRS1K")
+    assert result["goodreadsRatings"] == {"count": "395,108 ratings", "rating": "4.0 on", "rating_num": 4.0}
+    assert result["sampleUrl"] == "https://samples.example/a.mp3"
+    assert result["isPreviewEnabled"] is False
+
+
+@pytest.mark.asyncio
+async def test_get_book_from_db_serves_none_for_a_row_never_fetched_since_those_fields_existed():
+    result = await get_book_from_db(_make_session_with_book(_make_book()), "B08G9PRS1K")
+    assert result["goodreadsRatings"] is None and result["sampleUrl"] is None
+    assert result["isPreviewEnabled"] is None
 
 
 @pytest.mark.asyncio

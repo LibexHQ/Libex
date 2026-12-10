@@ -16,6 +16,7 @@ from libex_core.storage.dialect import (
     require_sqlite_version,
     sqlite_json_contains,
     sqlite_json_merge,
+    sqlite_json_object_overlay,
     sqlite_lower,
 )
 from libex_core.storage.merge import BLANK_CHARS, json_bind
@@ -299,6 +300,16 @@ def test_merge_is_shallow_and_the_incoming_value_wins_a_clash():
     assert sqlite_json_merge('{"a":{"x":1,"y":2},"b":1}', '{"a":{"x":9}}') == '{"a":{"x":9},"b":1}'
     assert sqlite_json_merge('{"a":1}', '{"b":2}') == '{"a":1,"b":2}'
     assert sqlite_json_merge(None, "{}") is None
+
+
+def test_object_overlay_never_erases_a_stored_key_with_an_incoming_null():
+    stored = '{"count":"9","rating_num":4.5}'
+    assert sqlite_json_object_overlay(stored, '{"count":null}') == stored
+    assert sqlite_json_object_overlay(stored, "{}") == stored
+    assert sqlite_json_object_overlay(stored, None) == stored
+    assert sqlite_json_object_overlay(stored, '{"count":"10","rating_num":null}') == '{"count":"10","rating_num":4.5}'
+    assert sqlite_json_object_overlay(None, '{"count":null}') is None
+    assert sqlite_json_object_overlay(None, '{"count":"1","rating":null}') == '{"count":"1"}'
 
 
 def test_merge_keeps_number_digits_it_was_given():

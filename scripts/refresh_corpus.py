@@ -54,6 +54,15 @@ MODES. At most one flag; the default is every book.
                             runs near-zero plus a residue that never fills
                             (404'd books, manual entries, empty upstream
                             summaries); books_remaining reports it.
+    --missing-preview       only books whose is_preview_enabled is NULL, i.e.
+                            not fetched since that field existed: the same
+                            uncached 50-ASIN book fetch, whose write sets it
+                            true or false, so the walk shrinks as it goes
+                            (a stored false is never walked again). A book
+                            Audible no longer returns stays NULL and is asked
+                            again next run; nothing is stamped for it. Cursor
+                            "preview:ASIN:region"; a plain books cursor is
+                            refused here and this one by every other mode.
     --series-missing-html   walks `series` instead, one request per series
                             with a description but no description_html,
                             through the normal series fetch with the cache
@@ -176,6 +185,7 @@ _CURSOR_REGIONS = frozenset({"us", "uk", "ca", "au", "de", "fr", "it", "es", "jp
 
 MODE_ALL = "all"
 MODE_MISSING_HTML = "missing-html"
+MODE_MISSING_PREVIEW = "missing-preview"
 MODE_SERIES = "series-missing-html"
 MODE_SERIES_PROFILE = "series-missing-profile"
 MODE_AUTHORS_PROFILE = "authors-missing-profile"
@@ -266,6 +276,9 @@ _WALKS: dict[str, _Walk] = {
     MODE_ALL: _Walk(Book, None, CHUNK_SIZE, "", _fetch_books_chunk, books_service),
     MODE_MISSING_HTML: _Walk(
         Book, _books_missing_html(), CHUNK_SIZE, "", _fetch_books_chunk, books_service
+    ),
+    MODE_MISSING_PREVIEW: _Walk(
+        Book, Book.is_preview_enabled.is_(None), CHUNK_SIZE, "preview:", _fetch_books_chunk, books_service
     ),
     MODE_SERIES: _Walk(
         Series, Series.description.is_not(None) & Series.description_html.is_(None),
@@ -1303,6 +1316,12 @@ def main() -> None:
         "--missing-html",
         action="store_const", const=MODE_MISSING_HTML, dest="mode", default=MODE_ALL,
         help="Only books with a description or summary stored but no raw HTML.",
+    )
+    modes.add_argument(
+        "--missing-preview",
+        action="store_const", const=MODE_MISSING_PREVIEW, dest="mode",
+        help="Only books whose is_preview_enabled is NULL; books Audible no "
+        "longer returns stay NULL and are retried next run.",
     )
     modes.add_argument(
         "--series-missing-html",

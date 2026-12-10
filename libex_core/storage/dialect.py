@@ -51,6 +51,7 @@ WRITE_OPTION = "libex_sqlite_write"
 JSON_CONTAINS = "libex_json_contains"
 JSON_MERGE = "libex_json_merge"
 JSON_NAMES_UNION = "libex_json_names_union"
+JSON_OBJECT_OVERLAY = "libex_json_object_overlay"
 
 
 class SQLiteTooOld(RuntimeError):
@@ -261,6 +262,24 @@ def sqlite_json_names_union(existing: str | bytes | None, new: str | bytes | Non
     return _dump(merged + [e for e in stored if _element_key(e) not in named])
 
 
+def sqlite_json_object_overlay(existing: str | bytes | None, new: str | bytes | None) -> str | None:
+    """The SQLite spelling of `libex_core.storage.merge.object_overlay`.
+
+    Not json_patch: RFC 7396 deletes a key whose patch value is null, and the
+    point here is that an incoming null never erases a stored value.
+    """
+    incoming = _load(new) if new is not None else None
+    if not isinstance(incoming, dict):
+        return existing
+    incoming = {k: v for k, v in incoming.items() if v is not None}
+    if not incoming:
+        return existing
+    stored = _load(existing) if existing is not None else None
+    if not isinstance(stored, dict):
+        return _dump(incoming)
+    return _dump({**stored, **incoming})
+
+
 # (name, argument count, function). All are deterministic, which lets SQLite
 # use them inside indexes and lets its planner fold them.
 SQLITE_FUNCTIONS: tuple[tuple[str, int, Callable[..., Any]], ...] = (
@@ -268,6 +287,7 @@ SQLITE_FUNCTIONS: tuple[tuple[str, int, Callable[..., Any]], ...] = (
     (JSON_CONTAINS, 2, sqlite_json_contains),
     (JSON_MERGE, 2, sqlite_json_merge),
     (JSON_NAMES_UNION, 2, sqlite_json_names_union),
+    (JSON_OBJECT_OVERLAY, 2, sqlite_json_object_overlay),
 )
 
 

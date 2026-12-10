@@ -129,6 +129,30 @@ EXTRAS = [
     ("object-and-json-null", {"a": 1}, JNULL, [{"a": 1}, None]),
 ]
 
+_FULL = {"count": "9 ratings", "rating": "4.5 out of 5", "rating_num": 4.5}
+
+OBJECT_OVERLAY = [
+    ("null-null", NULL, NULL, NULL),
+    ("null-stored-empty-stays-null", NULL, {}, NULL),
+    ("null-stored-all-null-stays-null", NULL, {"count": None, "rating": None}, NULL),
+    ("null-stored-takes-partial", NULL, {"count": "3 ratings"}, {"count": "3 ratings"}),
+    ("null-stored-takes-full-stripped", NULL, {**_FULL, "extra": None}, _FULL),
+    ("incoming-null-keeps-stored", _FULL, NULL, _FULL),
+    ("empty-keeps-stored", _FULL, {}, _FULL),
+    ("all-null-keeps-stored", _FULL, {"count": None, "rating": None, "rating_num": None}, _FULL),
+    ("partial-updates-only-its-keys", _FULL, {"count": "10 ratings"}, {**_FULL, "count": "10 ratings"}),
+    ("partial-with-nulls-keeps-the-nulled", _FULL, {"count": "10 ratings", "rating": None}, {**_FULL, "count": "10 ratings"}),
+    ("full-replaces-values", _FULL, {"count": "1 ratings", "rating": "3.0 out of 5", "rating_num": 3.0},
+     {"count": "1 ratings", "rating": "3.0 out of 5", "rating_num": 3.0}),
+    ("new-key-added", {"count": "1 ratings"}, {"rating_num": 4.0}, {"count": "1 ratings", "rating_num": 4.0}),
+    ("empty-stored-takes-partial", {}, {"count": "1 ratings"}, {"count": "1 ratings"}),
+    ("empty-stored-keeps-empty-on-empty", {}, {}, {}),
+    ("json-null-incoming-keeps-stored", _FULL, JNULL, _FULL),
+    ("array-incoming-keeps-stored", _FULL, [1], _FULL),
+    ("scalar-incoming-keeps-stored", _FULL, 3, _FULL),
+    ("array-stored-takes-object", [1], {"count": "1 ratings"}, {"count": "1 ratings"}),
+]
+
 _C2 = {"chapters": [{"n": 1}, {"n": 2}], "runtimeLengthMs": 5}
 _C1 = {"chapters": [{"n": 9}], "runtimeLengthMs": 7}
 _E = {"chapters": [], "runtimeLengthMs": 0}

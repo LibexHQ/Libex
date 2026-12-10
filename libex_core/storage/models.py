@@ -92,6 +92,13 @@ class Book(Base):
     # stripped text those columns hold. NULL means no answer carried it.
     description_html: Mapped[str | None] = mapped_column(Text, nullable=True)
     summary_html: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Goodreads' rating as Audible sends it ({count, rating, rating_num}, us
+    # only), the sample's URL, and whether the preview plays. NULL means no
+    # answer carried it; is_preview_enabled is on every product Audible
+    # returns, so it is also what marks a row as fetched since these existed.
+    goodreads_ratings: Mapped[dict | None] = mapped_column(JSONDocument, nullable=True)
+    sample_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_preview_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     # Text rather than a Postgres ENUM or a varchar(n), and the difference is
     # what happens on a value nobody anticipated. An enum needs ALTER TYPE ADD
     # VALUE before it will accept one, so until that migration ships the whole
@@ -226,6 +233,16 @@ class Book(Base):
         # on tracks, to keep the map current; it is what makes this index
         # worth having.
         Index("books_region_asin_index", "region", "asin"),
+        # The preview refresh walk: keyset over (asin, region) of the books
+        # not fetched since is_preview_enabled existed. Starts the size of
+        # the table and shrinks as the walk proceeds.
+        Index(
+            "ix_books_preview_unfetched",
+            "asin",
+            "region",
+            postgresql_where=text("is_preview_enabled IS NULL"),
+            sqlite_where=text("is_preview_enabled IS NULL"),
+        ),
     )
 
     def __repr__(self) -> str:

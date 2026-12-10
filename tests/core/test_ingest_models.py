@@ -113,9 +113,13 @@ def test_every_accepted_scalar_book_key_changes_what_the_writer_binds():
 def test_every_column_the_writer_binds_from_a_book_key_has_an_accepted_key():
     bound_columns = set(book_params({"asin": ASIN}, datetime(2026, 1, 1, tzinfo=timezone.utc)))
     stamped = {"confirmed_at", "manual_entry_at", "created_at", "updated_at"}
-    # Audible's markup, stored beside the text. A hand entry refuses markup,
-    # so these two have no accepted key and are never taken from the input.
-    audible_markup = {"description_html", "summary_html"}
+    # What only Audible sends: the markup beside the text, the Goodreads
+    # rating, the sample and the preview flag. A hand entry refuses them, so
+    # they have no accepted key and are never taken from the input.
+    audible_markup = {
+        "description_html", "summary_html",
+        "goodreads_ratings", "sample_url", "is_preview_enabled",
+    }
     mapped = {v.split(".", 1)[1] for v in BOOK_FIELDS.values() if v.startswith("books.")}
     assert bound_columns - stamped - audible_markup - mapped == set()
     assert mapped - bound_columns == set()

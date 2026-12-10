@@ -290,7 +290,10 @@ def names_union(new_value, existing_col):
     name is matched on the whole element. When an incoming element and a stored
     one share a name, the result is the stored element overlaid with the
     incoming element's non-null keys, so an incoming null never erases a stored
-    sub-field (an asin, say) and a new non-null value replaces it.
+    sub-field (an asin, say) and a new non-null value replaces it. "Non-null
+    keys" means top-level keys: the element shapes are flat today, and a nested
+    object would be replaced whole, not merged. If the stored list holds two
+    elements of one name, the first is the one overlaid.
 
     The trade-off, accepted: a contributor Audible genuinely removes stays
     pinned, because Libex cannot tell a removal from a thinner answer and less
@@ -313,9 +316,18 @@ def names_union(new_value, existing_col):
         .table_valued(column("value", JSONB), with_ordinality="ord")
         .render_derived()
     )
-    twin = func.jsonb_array_elements(existing_col).table_valued(column("value", JSONB))
+    twin = (
+        func.jsonb_array_elements(existing_col)
+        .table_valued(column("value", JSONB), with_ordinality="ord")
+        .render_derived()
+    )
+    # The first stored element of that name, as the SQLite twin picks.
     match = (
-        select(twin.c.value).where(key(twin.c.value) == key(ordered.c.value)).limit(1).scalar_subquery()
+        select(twin.c.value)
+        .where(key(twin.c.value) == key(ordered.c.value))
+        .order_by(twin.c.ord)
+        .limit(1)
+        .scalar_subquery()
     )
     both_objects = and_(func.jsonb_typeof(ordered.c.value) == "object", func.jsonb_typeof(match) == "object")
     overlaid = (

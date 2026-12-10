@@ -167,7 +167,7 @@ async def _refresh_author_profile(
         return
     try:
         async with SessionFactory() as session:
-            await get_author(author_asin, region, session)
+            await get_author(author_asin, region, session, use_cache=False)
     except NotFoundException:
         logger.info(
             "Seeder: author profile not found in this region",

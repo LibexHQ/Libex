@@ -174,6 +174,13 @@ async def test_a_same_name_element_with_a_new_value_takes_it_and_other_names_are
     ]
 
 
+@pytest.mark.parametrize("key", LISTS)
+async def test_two_stored_elements_of_one_name_overlay_onto_the_first(backend, key):
+    await _profile(backend, **{key: [{"name": "A", "asin": "B0FIRSTAAA"}, {"name": "A", "asin": "B0SECONDAAA"}]})
+    await _profile(backend, **{key: [{"name": "A", "asin": None, "x": 1}]})
+    assert getattr(await backend.series(), COLUMN[key]) == [{"name": "A", "asin": "B0FIRSTAAA", "x": 1}]
+
+
 async def test_names_match_exactly_so_a_case_difference_is_a_different_name(backend):
     await _profile(backend, authors=_p("Ann"))
     await _profile(backend, authors=_p("ann"))

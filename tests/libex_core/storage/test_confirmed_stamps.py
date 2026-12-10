@@ -26,6 +26,7 @@ from libex_core.storage import merge
 from libex_core.storage.base import Base
 from libex_core.storage.models import Author, Book, Series
 from libex_core.storage.store import LocalStore
+from libex_core.storage.types import UTCDateTime
 from libex_core.storage.write import (
     confirm_chapters,
     stamp_author_profile_checked,
@@ -404,8 +405,6 @@ async def test_a_not_found_series_stamp_touches_only_the_stamp_and_never_backwar
     (T2, T1, T2),     # an older answer never moves it back
 ])
 async def test_latest_on_sqlite_keeps_the_stored_stamp_unless_a_later_one_arrives(stored, incoming, expected):
-    from libex_core.storage.types import UTCDateTime
-
     store = LocalStore("sqlite+aiosqlite://")
     await store.upgrade()
     await store.open()

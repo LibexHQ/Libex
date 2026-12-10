@@ -114,6 +114,7 @@ async def test_a_malformed_rating_still_discovers_books_and_writes_no_profile():
     upsert = AsyncMock()
     stamp_checked = AsyncMock()
     fetch = AsyncMock(return_value=True)
+    stamp_series = AsyncMock()
     with patch(_GET, new=get), \
          patch.object(seeder, "normalize_series", side_effect=TypeError("bad rating")), \
          patch.object(seeder, "SessionFactory", return_value=_CM(_session([("B0SERIES01",)]))), \
@@ -121,9 +122,10 @@ async def test_a_malformed_rating_still_discovers_books_and_writes_no_profile():
          patch.object(seeder, "_fetch_and_persist", new=fetch), \
          patch.object(seeder, "upsert_series_profile", new=upsert), \
          patch.object(seeder, "stamp_series_profile_checked", new=stamp_checked), \
-         patch.object(seeder, "_stamp_series", new=AsyncMock()):
+         patch.object(seeder, "_stamp_series", new=stamp_series):
         stats = await seeder._expand_series("jp", delay=0)
     assert fetch.await_args.args[0] == ["B0BOOK0001"]
+    stamp_series.assert_awaited_once()
     upsert.assert_not_awaited()
     stamp_checked.assert_not_awaited()
     assert stats["books_discovered"] == 1 and stats["errors"] == 0
@@ -183,11 +185,16 @@ async def test_a_db_fallback_answer_stamps_nothing():
 
 @pytest.mark.asyncio
 async def test_sibling_name_rows_of_one_author_fetch_the_profile_once():
-    rows = [(1, "B00AUTHOR1", "A One", None), (2, "B00AUTHOR1", "A Uno", None)]
+    rows = [
+        (1, "B00AUTHOR1", "A One", None),
+        (2, "B00AUTHOR1", "A Uno", None),
+        (3, "B00AUTHOR2", "B One", None),
+    ]
     get_author = AsyncMock()
     with patch.object(seeder, "SessionFactory", return_value=_CM(_session(rows))), \
          patch.object(seeder, "get_author", new=get_author), \
          patch.object(seeder, "fetch_author_books_by_name", new=AsyncMock(return_value=([], 0))), \
          patch.object(seeder, "_stamp_author", new=AsyncMock()):
         await seeder._expand_authors("br", delay=0)
-    assert get_author.await_count == 1
+    # one fetch per distinct asin: siblings collapse, a different author does not
+    assert [c.args[:2] for c in get_author.await_args_list] == [("B00AUTHOR1", "br"), ("B00AUTHOR2", "br")]

@@ -62,14 +62,14 @@ def test_normalize_product_covers_all_eleven_regions():
     assert len(cases.REGIONS) == 11
 
 
-def test_normalize_product_has_45_keys_and_extras_withheld_only_when_withheld():
+def test_normalize_product_has_48_keys_and_extras_withheld_only_when_withheld():
     plain = seam.normalize_product(*PRODUCT_CASES["fixture_us"])
-    assert len(plain) == 45
+    assert len(plain) == 48
     assert "extrasWithheld" not in plain
     assert list(plain)[-1] == "audibleExtras"
 
     withheld = seam.normalize_product(*PRODUCT_CASES["podcast_episodes"])
-    assert len(withheld) == 46
+    assert len(withheld) == 49
     assert list(withheld)[-1] == "extrasWithheld"
     assert withheld["extrasWithheld"] == {"relationships": {"episode": 2, "season": 1}}
     # Episodes are stripped from the blob, the series entry is kept.
@@ -234,9 +234,9 @@ def test_settle_flags_values():
 # _REPRODUCED_KEYS
 # ============================================================
 
-def test_reproduced_keys_are_the_current_24():
+def test_reproduced_keys_are_the_current_27():
     expected = _golden("reproduced_keys.json")
-    assert len(expected) == 24
+    assert len(expected) == 27
     assert seam.reproduced_keys() == frozenset(expected)
 
 

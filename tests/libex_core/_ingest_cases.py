@@ -143,6 +143,24 @@ async def case_an_asserted_value_still_lands(store):
     assert after["plans"] == ["US Minerva"]
 
 
+async def case_goodreads_sample_and_preview_land_and_none_does_not_clear(store):
+    ratings = {"count": "9 ratings", "rating": "4.0 on", "rating_num": 4.0}
+    await _store.persist_books(store, [await normalized(rich())], "us")
+    book = BookResponse(
+        asin=ASIN, region="us", title="T", goodreadsRatings=ratings,
+        sampleUrl="https://example.test/s.mp3", isPreviewEnabled=True,
+    )
+    await ingest_books(store, [book], region="us")
+    held = (await stored_book(store, ASIN, region="us")).value
+    assert held.goodreadsRatings.model_dump() == ratings
+    assert held.sampleUrl == "https://example.test/s.mp3" and held.isPreviewEnabled is True
+
+    await ingest_books(store, [BookResponse(asin=ASIN, region="us", title="T")], region="us")
+    kept = (await stored_book(store, ASIN, region="us")).value
+    assert kept.goodreadsRatings.model_dump() == ratings
+    assert kept.sampleUrl == "https://example.test/s.mp3" and kept.isPreviewEnabled is True
+
+
 async def case_ingest_never_shrinks_a_richer_row(store):
     await _store.persist_books(store, [await normalized(rich())], "us")
     before = (await stored_book(store, ASIN, region="us")).value

@@ -502,6 +502,7 @@ _KEYS_AN_OLDER_ENTRY_LACKS = [
     "numRatings", "numReviews", "publicationName", "publicationDatetime",
     "extendedProductDescription", "productState", "audibleExtras",
     "extrasWithheld", "descriptionHtml", "summaryHtml",
+    "goodreadsRatings", "sampleUrl", "isPreviewEnabled",
 ]
 
 

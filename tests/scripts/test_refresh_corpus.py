@@ -1459,3 +1459,103 @@ async def test_a_series_outage_never_stamps(monkeypatch):
 
     stamp.assert_not_called()
     assert run.chunks_failed == 1
+
+
+# ============================================================
+# Mode: --missing-preview
+# ============================================================
+
+PREVIEW_WALK = refresh_corpus._WALKS[refresh_corpus.MODE_MISSING_PREVIEW]
+PREVIEW_NULL = [("B0PREVNUL1", "de"), ("B0PREVNUL1", "us"), ("B0PREVNUL2", "us")]
+
+
+def _preview_book(asin, region, flag):
+    from libex_core.storage.models import Book
+
+    stamp = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    return Book(
+        asin=asin, region=region, title="T", created_at=stamp, updated_at=stamp,
+        explicit=False, whisper_sync=False, has_pdf=False, is_listenable=True,
+        is_buyable=True, is_vvab=False, is_preview_enabled=flag,
+    )
+
+
+@pytest.fixture
+async def previews(tmp_path):
+    url = f"sqlite+aiosqlite:///{tmp_path / 'previews.db'}"
+    store = LocalStore(url)
+    await store.upgrade()
+    await store.close()
+    engine = create_async_engine(url)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    books = [_preview_book(*row) for row in [
+        ("B0PREVNUL1", "us", None), ("B0PREVNUL1", "de", None), ("B0PREVNUL2", "us", None),
+        ("B0PREVTRUE", "us", True), ("B0PREVFALS", "us", False),
+    ]]
+    async with factory() as session:
+        session.add_all(books)
+        await session.commit()
+    async with factory() as session:
+        yield session
+    await engine.dispose()
+
+
+async def test_the_preview_walk_holds_only_null_rows_and_never_a_stored_false(previews):
+    mode = refresh_corpus.MODE_MISSING_PREVIEW
+    rows = await _read_page(previews, None, 100, mode)
+    assert rows == PREVIEW_NULL
+    assert ("B0PREVFALS", "us") not in rows and ("B0PREVTRUE", "us") not in rows
+    pages = await _walk(previews, mode, 1)
+    assert [row for page in pages for row in page] == PREVIEW_NULL
+    assert await _read_page(previews, ("B0PREVNUL1", "us"), 100, mode) == [("B0PREVNUL2", "us")]
+
+
+async def test_the_preview_dry_run_counts_only_null_rows(previews, caplog):
+    @asynccontextmanager
+    async def factory():
+        yield previews
+
+    with patch.object(refresh_corpus, "AsyncSessionFactory", factory), \
+         caplog.at_level(logging.INFO, logger="libex"):
+        await refresh_corpus._dry_run(None, 1, refresh_corpus.MODE_MISSING_PREVIEW)
+
+    corpus = next(r for r in caplog.records if r.getMessage() == "Refresh dry run: corpus")
+    assert corpus.books_remaining == len(PREVIEW_NULL) and corpus.chunk_size == refresh_corpus.CHUNK_SIZE
+    assert corpus.mode == refresh_corpus.MODE_MISSING_PREVIEW
+    assert "RESUME CURSOR: preview:B0PREVNUL2:us" in [r.getMessage() for r in caplog.records]
+
+
+def test_the_preview_walk_fetches_books_uncached_in_full_chunks():
+    assert PREVIEW_WALK.fetch is refresh_corpus._fetch_books_chunk
+    assert PREVIEW_WALK.service_module is refresh_corpus.books_service
+    assert PREVIEW_WALK.chunk_size == refresh_corpus.CHUNK_SIZE == 50
+
+
+def test_the_preview_cursor_round_trips_and_every_other_walk_refuses_it():
+    text = format_cursor(("B0PREVNUL1", "uk"), PREVIEW_WALK)
+    assert text == "preview:B0PREVNUL1:uk"
+    assert parse_cursor(text, PREVIEW_WALK) == ("B0PREVNUL1", "uk")
+    for walk in (w for w in refresh_corpus._WALKS.values() if w is not PREVIEW_WALK):
+        with pytest.raises(ValueError):
+            parse_cursor(text, walk)
+    # Nor does it read a plain books cursor, a bare asin, or a bad region.
+    for bad in ("B0PREVNUL1:uk", "preview:B0PREVNUL1", "preview:B0PREVNUL1:xx", "series:B0PREVNUL1:uk", ""):
+        with pytest.raises(ValueError):
+            parse_cursor(bad, PREVIEW_WALK)
+
+
+async def test_main_wires_the_preview_mode_and_refuses_foreign_cursors(monkeypatch):
+    assert await _run_main(monkeypatch, "--missing-preview", "--resume-from", "preview:B0A000001:uk") == {
+        "run": (("B0A000001", "uk"), refresh_corpus.MODE_MISSING_PREVIEW)}
+    assert await _run_main(monkeypatch, "--missing-preview", "--dry-run") == {
+        "dry": (None, 2, refresh_corpus.MODE_MISSING_PREVIEW)}
+    for argv in (
+        ("--missing-preview", "--resume-from", "B0A000001:uk"),
+        ("--missing-html", "--resume-from", "preview:B0A000001:uk"),
+        ("--resume-from", "preview:B0A000001:uk"),
+        ("--missing-preview", "--missing-html"),
+        ("--missing-preview", "--authors-missing-profile"),
+    ):
+        with pytest.raises(SystemExit) as stopped:
+            await _run_main(monkeypatch, *argv)
+        assert stopped.value.code == 2

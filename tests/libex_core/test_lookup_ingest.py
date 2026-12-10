@@ -53,6 +53,10 @@ async def test_an_asserted_value_still_lands(store):
     await cases.case_an_asserted_value_still_lands(store)
 
 
+async def test_goodreads_sample_and_preview_land_and_none_does_not_clear(store):
+    await cases.case_goodreads_sample_and_preview_land_and_none_does_not_clear(store)
+
+
 async def test_ingest_never_shrinks_a_richer_row(store):
     await cases.case_ingest_never_shrinks_a_richer_row(store)
 

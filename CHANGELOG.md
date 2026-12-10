@@ -10,6 +10,19 @@ contract: new fields, params, and endpoints are additive, and existing
 response shapes are never broken or removed. Expect MINOR bumps for new
 capabilities and PATCH bumps for fixes — MAJOR bumps should be rare.
 
+## [2.10.0]
+
+New response fields, so a MINOR. One database migration, which adds three nullable columns to `books` and one small partial index, and rewrites nothing. The index is built concurrently, so reads and writes carry on. Nothing is removed or renamed.
+
+### Added
+- **Books now carry `goodreadsRatings`, `sampleUrl` and `isPreviewEnabled`.** Every route that returns books has them; the Audiobookshelf-format responses do not. `goodreadsRatings` is the Goodreads rating Audible attaches to a book, with its keys as Audible sent them: `count` and `rating` are Audible's display strings (for example "395,108 ratings" and "4.0 on"), and `rating_num` is the number. Audible only sends it in the US marketplace, so it is `null` for every other region. Any other key Audible adds inside it is kept and served too. The book request now asks Audible for the two extra groups that carry these fields.
+- **`sampleUrl` and `isPreviewEnabled` are independent.** `sampleUrl` is the audio sample Audible links, and `isPreviewEnabled` is whether it has preview on. Audible sometimes sends a sample URL with preview turned off, and I serve both as sent rather than letting one clear the other.
+- **The new fields are `null` until a book is next fetched from Audible.** None of them was stored before, so there is nothing to fill existing books from. For `goodreadsRatings`, `null` also means Audible sent none, which is every non-US book.
+- **A value Audible states wins, and a missing one keeps what is stored.** A later `isPreviewEnabled` of `false` replaces a stored `true`, since that is an answer. A response that leaves a field out, or sends it as `null`, never clears a stored value, and a blank or whitespace-only `sampleUrl` never replaces a stored one. `goodreadsRatings` is replaced as a whole by a newer object, not merged key by key.
+- **A malformed value is served as `null` and kept as sent.** If `goodreads_ratings` is not an object, if its `count` or `rating` is not text or its `rating_num` is not a number, or if `sample_url` is not text or `is_preview_enabled` is not a true or false, that field is `null` in the response and Audible's raw value is in `audibleExtras` under its own key. A good value is not repeated in `audibleExtras`. I have not seen Audible send a malformed one; it is a guard.
+- **`refresh_corpus --missing-preview` fills them in.** It walks the books whose `isPreviewEnabled` is still `null`, across the whole corpus in batches of 50 ASINs, with a normal uncached book fetch. Each book that Audible answers for drops out of the walk, so later runs are shorter, and a stored `false` is never walked again. A book Audible no longer returns stays `null` and is asked about again on the next run. The first run over a large library is long, so run it as an operator task. Its resume cursor is `preview:ASIN:region`; a plain books cursor is refused there, and this cursor is refused by every other mode. It is mutually exclusive with the other modes.
+- **The migration adds `books.goodreads_ratings`, `books.sample_url` and `books.is_preview_enabled`,** all nullable with no default, so existing rows stay `null` and nothing is rewritten. It also builds `ix_books_preview_unfetched`, a partial index over the books whose `is_preview_enabled` is `null`, which the walk reads. It starts the size of the table and shrinks as books are fetched.
+
 ## [2.9.0]
 
 New response fields, so a MINOR. One database migration, which adds seven nullable columns to `series`, one to `authors` and two small partial indexes, and rewrites nothing. The indexes are built concurrently, so reads and writes carry on. Nothing is removed or renamed.

@@ -54,7 +54,8 @@ MAX_ASINS_PER_REQUEST = 50
 BOOK_RESPONSE_GROUPS = (
     "media, product_attrs, product_desc, product_details, "
     "product_extended_attrs, product_plans, rating, series, "
-    "relationships, review_attrs, category_ladders, customer_rights"
+    "relationships, review_attrs, category_ladders, customer_rights, "
+    "goodreads_ratings, sample"
 )
 
 IMAGE_SIZES = "500,1000,2400,3200"
@@ -161,6 +162,9 @@ _REPRODUCED_KEYS: frozenset[str] = frozenset({
     "publication_name",
     "product_state",
     "extended_product_description",
+    "goodreads_ratings",
+    "sample_url",
+    "is_preview_enabled",
 })
 
 
@@ -237,6 +241,40 @@ _TEXT_READ_KEYS: frozenset[str] = frozenset({
 })
 
 _UNREADABLE_TEXT_LOG_INTERVAL_SECONDS = 60
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _goodreads_unreadable(value: Any) -> bool:
+    """
+    True for a goodreads_ratings that BookResponse could not carry: present and
+    not an object, or an object whose count or rating is not text or whose
+    rating_num is not a number. Null is an answer (no rating), not a malformed
+    one.
+    """
+    if value is None:
+        return False
+    if not isinstance(value, dict):
+        return True
+    return (
+        not all(value.get(k) is None or isinstance(value[k], str) for k in ("count", "rating"))
+        or not (value.get("rating_num") is None or _is_number(value["rating_num"]))
+    )
+
+
+# The reproduced keys behind goodreadsRatings, sampleUrl and isPreviewEnabled,
+# each with the test for a value its field cannot carry. Like _TEXT_READ_KEYS,
+# the key is withheld from audibleExtras while the field holds it and rides
+# there under its own key, as sent, when it does not: the field is served null
+# and nothing Audible sent is lost. The columns merge a null as "keep what is
+# stored", so a malformed value cannot overwrite a good one.
+_PREVIEW_FIELD_UNREADABLE: dict[str, Any] = {
+    "goodreads_ratings": _goodreads_unreadable,
+    "sample_url": lambda v: v is not None and not isinstance(v, str),
+    "is_preview_enabled": lambda v: v is not None and not isinstance(v, bool),
+}
 
 # The extrasWithheld value recorded for a product_images that cannot be read.
 _WITHHELD_UNREADABLE = "unreadable"
@@ -527,6 +565,8 @@ _NULLABLE_SCALAR_FIELDS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("publication_datetime", ("publicationDatetime",)),
     ("extended_product_description", ("extendedProductDescription",)),
     ("product_state", ("productState",)),
+    ("sample_url", ("sampleUrl",)),
+    ("is_preview_enabled", ("isPreviewEnabled",)),
 )
 
 # The two podcast-only fields: normalize_product reads these upstream keys only
@@ -640,6 +680,9 @@ def normalize_product(product: dict, region: str) -> dict[str, Any]:
     }
     for k in sorted(unreadable):
         _log_unreadable_text(product.get("asin") or "", k, region)
+    unreadable_preview = {
+        k for k, bad in _PREVIEW_FIELD_UNREADABLE.items() if bad(product.get(k))
+    }
 
     def _text(key: str) -> Any:
         value = _reproduce(product, key)
@@ -659,7 +702,7 @@ def normalize_product(product: dict, region: str) -> dict[str, Any]:
     images_malformed = _images_malformed(product.get("product_images"))
     passthrough = {
         k: v for k, v in product.items()
-        if (k not in _REPRODUCED_KEYS or k in unreadable)
+        if (k not in _REPRODUCED_KEYS or k in unreadable or k in unreadable_preview)
         and not (k == "product_images" and images_malformed)
     }
     extras, withheld = build_extras(passthrough, asin, region)
@@ -753,6 +796,12 @@ def normalize_product(product: dict, region: str) -> dict[str, Any]:
         # field is excluded from the blob, so this is the only copy of it.
         "extendedProductDescription": _reproduce(product, "extended_product_description"),
         "productState": _reproduce(product, "product_state"),
+        # Goodreads ratings arrive for us only, as {count, rating, rating_num},
+        # and are served as sent. sample_url does not depend on
+        # is_preview_enabled, so neither is cleared by the other.
+        "goodreadsRatings": None if "goodreads_ratings" in unreadable_preview else _reproduce(product, "goodreads_ratings"),
+        "sampleUrl": None if "sample_url" in unreadable_preview else _reproduce(product, "sample_url"),
+        "isPreviewEnabled": None if "is_preview_enabled" in unreadable_preview else _reproduce(product, "is_preview_enabled"),
         "audibleExtras": extras,
     }
     if withheld:

@@ -362,7 +362,7 @@ def _build_book_upsert(insert):
             "goodreads_ratings": merge.coalesce(
                 stmt.excluded.goodreads_ratings, Book.goodreads_ratings
             ),
-            "sample_url": merge.answered(bindparam("sample_url"), Book.sample_url),
+            "sample_url": merge.answered(stmt.excluded.sample_url, Book.sample_url),
             "is_preview_enabled": merge.coalesce(
                 bindparam("is_preview_enabled"), Book.is_preview_enabled
             ),

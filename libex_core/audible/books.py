@@ -23,7 +23,7 @@ import asyncio
 import logging
 import time
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 # Core
 from libex_core.audible._product_fields import (
@@ -54,7 +54,8 @@ MAX_ASINS_PER_REQUEST = 50
 BOOK_RESPONSE_GROUPS = (
     "media, product_attrs, product_desc, product_details, "
     "product_extended_attrs, product_plans, rating, series, "
-    "relationships, review_attrs, category_ladders, customer_rights"
+    "relationships, review_attrs, category_ladders, customer_rights, "
+    "goodreads_ratings, sample"
 )
 
 IMAGE_SIZES = "500,1000,2400,3200"
@@ -161,6 +162,9 @@ _REPRODUCED_KEYS: frozenset[str] = frozenset({
     "publication_name",
     "product_state",
     "extended_product_description",
+    "goodreads_ratings",
+    "sample_url",
+    "is_preview_enabled",
 })
 
 
@@ -238,9 +242,56 @@ _TEXT_READ_KEYS: frozenset[str] = frozenset({
 
 _UNREADABLE_TEXT_LOG_INTERVAL_SECONDS = 60
 
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _goodreads_unreadable(value: Any) -> bool:
+    """
+    True for a goodreads_ratings that BookResponse could not carry: present and
+    not an object, or an object whose count or rating is not text or whose
+    rating_num is not a number. Null is an answer (no rating), not a malformed
+    one. An object with no non-null value is not malformed either, see
+    _goodreads_empty.
+    """
+    if value is None:
+        return False
+    if not isinstance(value, dict):
+        return True
+    return (
+        not all(value.get(k) is None or isinstance(value[k], str) for k in ("count", "rating"))
+        or not (value.get("rating_num") is None or _is_number(value["rating_num"]))
+    )
+
+
+def _goodreads_empty(value: Any) -> bool:
+    """
+    True for a goodreads_ratings object that says nothing: {} or every key null.
+    It is no answer, so it must not stand over a stored rating. Not warned
+    about, since a title with no ratings plausibly arrives this way; a partial
+    object with one real value is an answer and is served.
+    """
+    return isinstance(value, dict) and all(v is None for v in value.values())
+
+
+# The reproduced keys behind goodreadsRatings, sampleUrl and isPreviewEnabled,
+# each with the test for a value its field cannot carry. Like _TEXT_READ_KEYS,
+# the key is withheld from audibleExtras while the field holds it and rides
+# there under its own key, as sent, when it does not: the field is served null
+# and nothing Audible sent is lost. The columns merge a null as "keep what is
+# stored", so a malformed value cannot overwrite a good one.
+_FIELD_UNREADABLE: dict[str, Callable[[Any], bool]] = {
+    "goodreads_ratings": _goodreads_unreadable,
+    "sample_url": lambda v: v is not None and not isinstance(v, str),
+    "is_preview_enabled": lambda v: v is not None and not isinstance(v, bool),
+}
+
 # The extrasWithheld value recorded for a product_images that cannot be read.
 _WITHHELD_UNREADABLE = "unreadable"
 
+_unreadable_field_counts: dict[str, int] = {}
+_unreadable_field_last_logged: dict[str, float] = {}
 _unreadable_text_counts: dict[str, int] = {}
 _unreadable_text_last_logged: dict[str, float] = {}
 
@@ -268,6 +319,29 @@ def _log_unreadable_text(asin: str, key: str, region: str) -> None:
     })
     _unreadable_text_counts[key] = 0
     _unreadable_text_last_logged[key] = now
+
+
+def _log_unreadable_field(asin: str, key: str, region: str) -> None:
+    """
+    Reports that Audible sent one of _FIELD_UNREADABLE as a value its field
+    cannot carry, at most once per _UNREADABLE_TEXT_LOG_INTERVAL_SECONDS per
+    key. The key is Libex's own vocabulary; nothing from the value is logged.
+    """
+    count = _unreadable_field_counts.get(key, 0) + 1
+    _unreadable_field_counts[key] = count
+    now = time.monotonic()
+    if not window_elapsed(
+        _unreadable_field_last_logged.get(key), now, _UNREADABLE_TEXT_LOG_INTERVAL_SECONDS
+    ):
+        return
+    logger.warning("Audible sent a field in a shape Libex cannot carry", extra={
+        "asin": safe_asin_for_log(asin),
+        "region": region,
+        "field": key,
+        "occurrences": count,
+    })
+    _unreadable_field_counts[key] = 0
+    _unreadable_field_last_logged[key] = now
 
 
 def _largest_size_key(product_images: dict) -> str | None:
@@ -527,6 +601,8 @@ _NULLABLE_SCALAR_FIELDS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("publication_datetime", ("publicationDatetime",)),
     ("extended_product_description", ("extendedProductDescription",)),
     ("product_state", ("productState",)),
+    ("sample_url", ("sampleUrl",)),
+    ("is_preview_enabled", ("isPreviewEnabled",)),
 )
 
 # The two podcast-only fields: normalize_product reads these upstream keys only
@@ -640,6 +716,16 @@ def normalize_product(product: dict, region: str) -> dict[str, Any]:
     }
     for k in sorted(unreadable):
         _log_unreadable_text(product.get("asin") or "", k, region)
+    unreadable_fields = {
+        k for k, bad in _FIELD_UNREADABLE.items() if bad(product.get(k))
+    }
+    for k in sorted(unreadable_fields):
+        _log_unreadable_field(product.get("asin") or "", k, region)
+    # An empty goodreads_ratings is served null and kept in the blob like an
+    # unreadable one, but quietly: it is no answer, not a malformed one.
+    withheld_fields = unreadable_fields | (
+        {"goodreads_ratings"} if _goodreads_empty(product.get("goodreads_ratings")) else set()
+    )
 
     def _text(key: str) -> Any:
         value = _reproduce(product, key)
@@ -659,7 +745,7 @@ def normalize_product(product: dict, region: str) -> dict[str, Any]:
     images_malformed = _images_malformed(product.get("product_images"))
     passthrough = {
         k: v for k, v in product.items()
-        if (k not in _REPRODUCED_KEYS or k in unreadable)
+        if (k not in _REPRODUCED_KEYS or k in unreadable or k in withheld_fields)
         and not (k == "product_images" and images_malformed)
     }
     extras, withheld = build_extras(passthrough, asin, region)
@@ -753,6 +839,12 @@ def normalize_product(product: dict, region: str) -> dict[str, Any]:
         # field is excluded from the blob, so this is the only copy of it.
         "extendedProductDescription": _reproduce(product, "extended_product_description"),
         "productState": _reproduce(product, "product_state"),
+        # Goodreads ratings arrive for us only, as {count, rating, rating_num},
+        # and are served as sent. sample_url does not depend on
+        # is_preview_enabled, so neither is cleared by the other.
+        "goodreadsRatings": None if "goodreads_ratings" in withheld_fields else _reproduce(product, "goodreads_ratings"),
+        "sampleUrl": None if "sample_url" in withheld_fields else _reproduce(product, "sample_url"),
+        "isPreviewEnabled": None if "is_preview_enabled" in withheld_fields else _reproduce(product, "is_preview_enabled"),
         "audibleExtras": extras,
     }
     if withheld:
@@ -913,7 +1005,7 @@ async def normalize_products(products: list[dict], region: str) -> list[dict[str
     ContextVar, so running it on another thread carries no correctness risk.
     Three pieces of shared mutable state are in reach and none changes that.
     The counters behind the windowed warnings (_log_unreadable_plans,
-    _log_unreadable_text, _log_extras_incident) decide only how often a
+    _log_unreadable_text, _log_unreadable_field, _log_extras_incident) decide only how often a
     warning prints, never what any product normalizes to, so a lost increment across concurrent batches
     costs an off-by-a-few occurrence count and nothing else. The
     _reproduced_keys_read recorder every _reproduce call checks is written

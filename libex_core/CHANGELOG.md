@@ -13,6 +13,17 @@ the first published version. Entries for earlier versions record changes made
 before publication: they are historical record for whoever embeds this package,
 not evidence that anyone consumed a given version at the time it was cut.
 
+## [0.30.0]
+
+This release adds a migration: run `alembic upgrade head`, or the library's upgrade, on any store you already have. It adds three nullable columns to `books` and one partial index, and works on SQLite and Postgres. The index is a plain build, not concurrent, so on a large Postgres store `books` is locked against writes while it builds; run the upgrade when nothing is writing. The package gains fields and changes no existing signature or return shape.
+
+### Added
+- **`BookResponse` has `goodreadsRatings`, `sampleUrl` and `isPreviewEnabled`.** `goodreadsRatings` is a new `GoodreadsRatingsResponse`, exported from `libex_core.models`, with `count` and `rating` as Audible's display strings and `rating_num` as a number, all optional. It allows extra keys, so one Audible adds later is kept. Audible sends it for the US marketplace only, so it is `None` elsewhere. `sampleUrl` and `isPreviewEnabled` are independent: Audible sometimes sends a sample URL with preview off. All three are `None` on a stored book until it is fetched again.
+- **`normalize_product` fills the three fields, and a malformed value is served as `None` and kept in `audibleExtras`.** A `goodreads_ratings` that is not an object, whose `count` or `rating` is not text or whose `rating_num` is not a number, a `sample_url` that is not text, or an `is_preview_enabled` that is not a boolean gives `None` for the field, and the raw value stays in `audibleExtras` under its own key, with a windowed warning that names the field, ASIN and region and never the value. An empty or all-null `goodreads_ratings` object is also `None` and kept in `audibleExtras`, without a warning. A readable value is withheld from `audibleExtras`, as the other reproduced keys are.
+- **`BOOK_RESPONSE_GROUPS` now includes `goodreads_ratings` and `sample`,** so `fetch_books` asks Audible for them.
+- **New storage columns: `books.goodreads_ratings`, `books.sample_url` and `books.is_preview_enabled`,** plus the partial index `ix_books_preview_unfetched` on `(asin, region)` where `is_preview_enabled` is null. The book readers return the fields and the writer takes them.
+- **The writer merges them so a missing value never erases a stored one.** A value Audible states wins, including `isPreviewEnabled` going from true to false. `None` keeps what is stored, and a blank `sampleUrl` never replaces one. `goodreadsRatings` is overlaid: a newer object updates the keys it carries and keeps the rest, and an empty object, an all-null object or a non-object leaves the stored value as it is. SQLite gets the same behaviour through a new registered function, `libex_json_object_overlay`.
+
 ## [0.29.0]
 
 This release adds a migration: run `alembic upgrade head`, or the library's upgrade, on any store you already have. It adds seven nullable columns to `series`, one to `authors` and two partial indexes, and works on SQLite and Postgres. The indexes are plain builds, not concurrent, so on a large Postgres store `series` and `authors` are locked against writes while they build; run the upgrade when nothing is writing. The package gains fields and a keyword argument and changes no existing signature or return shape. The one change to what is raised is the rating parser below.

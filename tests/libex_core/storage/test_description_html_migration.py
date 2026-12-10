@@ -30,7 +30,7 @@ from libex_core.storage.upgrade import _config, set_foreign_keys
 
 ROOT = Path(__file__).resolve().parents[3]
 REVISION = "a7c3e91d5b24"
-NEXT = "7d0b8ad68d38"  # the head now; this revision is its parent
+NEXT = "c5e8a2d94f16"  # the head now; two revisions above this one
 CORE_PARENT = "e4a9c7d25b81"
 HOSTED_PARENT = "d9b4f2a67c15"
 
@@ -234,4 +234,4 @@ def test_the_revision_id_is_shared_across_the_chains_and_only_this_one_is():
 
     core = ids(ROOT / "libex_core" / "storage" / "migrations" / "versions")
     hosted = ids(ROOT / "migrations" / "versions")
-    assert core & hosted == {REVISION, NEXT}
+    assert core & hosted == {REVISION, "7d0b8ad68d38", NEXT}

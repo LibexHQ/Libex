@@ -214,6 +214,13 @@ async def test_extras_union_agrees(backends, mode, row):
     assert canon(results["postgresql"]) == canon(results["sqlite"]) == canon(_expected_json(expected))
 
 
+@pytest.mark.parametrize("mode", ["update", "upsert"])
+@pytest.mark.parametrize("row", cases.OBJECT_OVERLAY, ids=_ids(cases.OBJECT_OVERLAY))
+async def test_object_overlay_agrees(backends, mode, row):
+    results, expected = await _run_both(backends, EXTRAS_TABLE, merge.object_overlay, row, mode, _encode, raw_json)
+    assert canon(results["postgresql"]) == canon(results["sqlite"]) == canon(_expected_json(expected))
+
+
 # Only the upsert form: the payload is subscripted, and Postgres does not
 # subscript a cast expression, so the incoming side must be a column, which in
 # the writer it is (excluded.chapters).

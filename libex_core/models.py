@@ -18,7 +18,7 @@ derived from AudiMeta.
 from typing import Any
 
 # Third party
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 __all__ = [
     "AbsBookResponse",
@@ -35,6 +35,7 @@ __all__ = [
     "ChapterResponse",
     "FlatCategoryNode",
     "GenreResponse",
+    "GoodreadsRatingsResponse",
     "NarratorProfileResponse",
     "NarratorResponse",
     "SeriesRefResponse",
@@ -87,6 +88,17 @@ class GenreResponse(BaseModel):
     type: str | None = None
     betterType: str | None = None
     updatedAt: str | None = None
+
+
+class GoodreadsRatingsResponse(BaseModel):
+    """Audible's goodreads_ratings object, keys exactly as sent."""
+
+    # Extra keys are kept so one Audible adds later reaches the caller.
+    model_config = ConfigDict(extra="allow")
+
+    count: str | None = None
+    rating: str | None = None
+    rating_num: float | None = None
 
 
 class SeriesRefResponse(BaseModel):
@@ -303,6 +315,34 @@ class BookResponse(BaseModel):
             "Audible's own state string for the product, passed through as "
             "sent. The vocabulary is Audible's and can grow without notice, "
             "so match it as an opaque string rather than an enum."
+        ),
+    )
+    goodreadsRatings: GoodreadsRatingsResponse | None = Field(
+        default=None,
+        description=(
+            "Audible's Goodreads rating for the book, with its keys exactly "
+            "as Audible sent them (count, rating, rating_num). Audible only "
+            "sends it in the US marketplace, so it is null elsewhere. count "
+            "and rating are Audible's display strings (for example "
+            "\"395,108 ratings\" and \"4.0 on\"); rating_num is the number. "
+            "Null also means the book has not been fetched from Audible "
+            "since this field was added."
+        ),
+    )
+    sampleUrl: str | None = Field(
+        default=None,
+        description=(
+            "The audio sample Audible links for the book. It is independent "
+            "of isPreviewEnabled: Audible sometimes sends a sample URL with "
+            "preview disabled. Null until the record is next fetched from "
+            "Audible."
+        ),
+    )
+    isPreviewEnabled: bool | None = Field(
+        default=None,
+        description=(
+            "Whether Audible has preview enabled for the book, as sent. "
+            "Null until the record is next fetched from Audible."
         ),
     )
     audibleExtras: dict[str, Any] | None = Field(

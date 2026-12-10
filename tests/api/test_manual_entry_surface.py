@@ -34,7 +34,7 @@ PRODUCT = {
     "relationships": [{"asin": "B0EPISODE1", "relationship_type": "episode", "sort": "1"}],
 }
 LIVE_KEYS = set(normalize_product(PRODUCT, "us"))
-SURFACE_KEYS = LIVE_KEYS | {"manualEntry"}
+SURFACE_KEYS = LIVE_KEYS | {"manualEntry", "goodreadsRatings", "sampleUrl", "isPreviewEnabled"}
 
 
 @pytest.fixture

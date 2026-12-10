@@ -230,6 +230,9 @@ def _build_book_upsert(insert):
         summary=bindparam("summary"),
         description_html=bindparam("description_html"),
         summary_html=bindparam("summary_html"),
+        goodreads_ratings=merge.json_bind("goodreads_ratings"),
+        sample_url=bindparam("sample_url"),
+        is_preview_enabled=bindparam("is_preview_enabled"),
         publisher=bindparam("publisher"),
         copyright=bindparam("copyright"),
         isbn=bindparam("isbn"),
@@ -350,6 +353,20 @@ def _build_book_upsert(insert):
             ),
             "summary_html": _relist_or_longer(
                 bindparam("summary_html"), Book.summary_html, confirmed
+            ),
+            # Plain NULL merges. A value Audible states wins, including
+            # is_preview_enabled going true to false, which is an answer and
+            # not a loss; NULL means the response did not carry the field
+            # (another entity's write, a response group left out) and keeps
+            # the stored one.
+            # goodreads_ratings overlays instead: a coalesce would let `{}` or
+            # a partial object replace a full stored one.
+            "goodreads_ratings": merge.object_overlay(
+                stmt.excluded.goodreads_ratings, Book.goodreads_ratings
+            ),
+            "sample_url": merge.answered(stmt.excluded.sample_url, Book.sample_url),
+            "is_preview_enabled": merge.coalesce(
+                stmt.excluded.is_preview_enabled, Book.is_preview_enabled
             ),
             "publisher": merge.answered(stmt.excluded.publisher, Book.publisher),
             "copyright": merge.answered(stmt.excluded.copyright, Book.copyright),

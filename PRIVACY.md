@@ -429,8 +429,9 @@ involved. It is published on PyPI as `libex-core`. This section describes the
 source as it currently stands; releases are listed in
 `libex_core/CHANGELOG.md`, and an older release may differ from it. The
 behaviour described is in `libex_core/audible/client.py`, with the logging of
-individual titles in `libex_core/audible/books.py` and
-`libex_core/audible/extras.py`, searching in `libex_core/audible/search.py`,
+individual titles in `libex_core/audible/books.py`,
+`libex_core/audible/_product_fields.py` and `libex_core/audible/extras.py`,
+searching in `libex_core/audible/search.py`,
 author lookups in `libex_core/audible/authors/`, browsing new releases,
 coming soon and categories in `libex_core/audible/releases.py`, the lookup
 functions in `libex_core/lookup/`, the optional storage in

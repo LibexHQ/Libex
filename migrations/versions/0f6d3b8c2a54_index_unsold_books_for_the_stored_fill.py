@@ -6,9 +6,9 @@ Create Date: 2026-12-23
 
 A partial trigram index over the folded title and subtitle of the books Audible
 still lists but no longer sells (product_state = 'NOT_AVAILABLE_FOR_PURCHASE'),
-which is the only set the stored fill reads. It has the expression and operator
-class of ix_books_fold_title_gin and holds about 4% of the rows, so it costs a
-fraction of that index. The fill's title query repeats the predicate and the
+which is the only set the stored fill reads. It has the operator class of
+ix_books_fold_title_gin, over the same text after NFKC (normalize is immutable),
+and holds about 4% of the rows, so it costs a fraction of that index. The fill's title query repeats the predicate and the
 expression character for character, or the planner will not use it.
 
 Built CONCURRENTLY in an autocommit block, for the reasons c4f7a2e9d1b3 gives:
@@ -34,7 +34,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 NAME = 'ix_books_unsold_fold_title_gin'
 TAIL = (
-    "books USING gin (public.libex_fold(title || ' ' || coalesce(subtitle, '')) public.gin_trgm_ops) "
+    "books USING gin (public.libex_fold(normalize(title || ' ' || coalesce(subtitle, ''), NFKC)) public.gin_trgm_ops) "
     "WHERE product_state = 'NOT_AVAILABLE_FOR_PURCHASE'"
 )
 

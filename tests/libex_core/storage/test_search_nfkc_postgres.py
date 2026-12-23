@@ -8,6 +8,9 @@ and series fields, and /db/search's author and series. Every case also pins what
 must NOT come back. Needs Docker, through the container fixture in conftest.
 """
 
+# Standard library
+import re
+
 # Third party
 import pytest
 import pytest_asyncio
@@ -178,13 +181,19 @@ def test_every_like_in_a_statement_names_its_escape_character():
     assert checked == 7
 
 
-def test_the_statements_compare_the_columns_after_nfkc():
-    for statement in _statements():
+def test_the_book_and_name_statements_keep_the_raw_match_and_add_the_nfkc_one():
+    """The raw ILIKE is the match before NFKC was added, and the raw trigram
+    indexes answer it, so it stays as its own arm; the NFKC arm can only add."""
+    for statement in list(_statements())[:6]:
         assert "normalize(" in statement and "NFKC" in statement
-    # No raw column is ever the left side of a CJK ILIKE.
-    for statement in _statements():
-        for raw in ("b.title ILIKE", "b.subtitle ILIKE", "au.name ILIKE", "se.title ILIKE", "bn.narrator_name ILIKE"):
-            assert raw not in statement
+        assert re.search(r"\b(b\.title|b\.subtitle|au\.name|se\.title|bn\.narrator_name|nr\.name|a\.name|s\.title) ILIKE ", statement), statement
+
+
+def test_the_fill_statement_compares_only_the_nfkc_text():
+    statement = search._fill_title_query("魔法使いの弟子", "魔法使いの弟子", True, "jp", None, None, 100)[0]
+    assert "normalize(b.title, NFKC) ILIKE" in statement
+    assert "b.title ILIKE" not in statement and "b.subtitle ILIKE" not in statement
+    assert search._FILL_FOLDED in statement
 
 
 def test_a_text_is_never_part_of_the_sql():
@@ -214,3 +223,48 @@ def test_no_run_means_no_index_narrowing():
 def test_contains_cjk_tells_text_with_and_without():
     assert search.contains_cjk("魔法") and search.contains_cjk("Harry 魔")
     assert not search.contains_cjk("Harry Potter") and not search.contains_cjk("Ünïcödé")
+
+
+# ============================================================
+# WHAT THE SHARED MATCH DOES AND DOES NOT ADD
+# ============================================================
+
+def _compat_books():
+    return [
+        # Spelled in half-width kana, in decomposed kana and with a compatibility ideograph.
+        _book("B0JPHALF01", "ﾊﾘｰ・ﾎﾟｯﾀｰと賢者の石", region="jp"),
+        _book("B0JPNFD001", "こ\u3099うえんの魔法使い", region="jp"),
+        _book("B0JPCOMPT1", "\uf900の物語と魔法使い", region="jp"),
+        _book("B0JPNFDRAW", "魔法使いか\u3099x", region="jp"),
+    ]
+
+
+async def test_a_stored_compatibility_spelling_is_found_exactly_as_before_nfkc(pg):
+    """Half-width kana, decomposed kana and a compatibility ideograph are not
+    newly found through the shared match: narrowing runs through an index that
+    holds the stored spelling. They were not found before either, so this pins
+    that nothing regressed and states the limit, which the fill does not have."""
+    pg.add_all(_compat_books())
+    await pg.commit()
+    assert await search.search_books_ranked(pg, title="ハリー・ポッターと賢者の石", region="jp") == []
+    assert await search.search_books_ranked(pg, title="公園の魔法使い", region="jp") == []
+    assert await search.search_books_ranked(pg, title="\u8c48の物語と魔法使い", region="jp") == []
+
+
+async def test_a_match_the_raw_text_made_before_nfkc_is_still_made(pg):
+    pg.add_all(_compat_books())
+    await pg.commit()
+    # The stored text holds the query's characters as typed (か, then a combining mark).
+    assert _asins(await search.search_books_ranked(pg, title="魔法使いか", region="jp")) == ["B0JPNFDRAW"]
+
+
+# ============================================================
+# NO FULL SCAN WHERE THE RAW INDEXES ANSWERED BEFORE
+# ============================================================
+
+def test_the_trigram_count_of_a_pattern_counts_what_pg_trgm_takes():
+    assert search._trigram_count("魔法") == 0 and search._trigram_count("魔") == 0
+    assert search._trigram_count("魔法使い") == 2
+    assert search._trigram_count("東野 圭吾") == 3
+    assert search._trigram_count("Re:ゼロ") == 3
+    assert search._trigram_count("...") == 0 and search._trigram_count("") == 0

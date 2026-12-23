@@ -82,7 +82,7 @@ def test_upgrade_builds_a_valid_partial_trigram_index_on_the_unsold_rows(db):
     valid, definition = _index(sync_url)
     assert valid
     assert "USING gin" in definition and "gin_trgm_ops" in definition
-    assert "libex_fold(((title || ' '::text) || COALESCE(subtitle, ''::text)))" in definition
+    assert "libex_fold(normalize(((title || ' '::text) || COALESCE(subtitle, ''::text)), NFKC))" in definition
     assert f"WHERE (product_state = '{UNSOLD_PRODUCT_STATE}'::text)" in definition
 
 
@@ -100,12 +100,12 @@ def test_the_index_holds_only_the_unsold_rows(db):
         c.execute(text("SET enable_seqscan = off"))
         plan = "\n".join(r[0] for r in c.execute(text(
             "EXPLAIN SELECT asin FROM books WHERE product_state = :s "
-            "AND public.libex_fold('atlantis') OPERATOR(public.<%) public.libex_fold(title || ' ' || coalesce(subtitle, ''))"
+            "AND public.libex_fold('atlantis') OPERATOR(public.<%) public.libex_fold(normalize(title || ' ' || coalesce(subtitle, ''), NFKC))"
         ), {"s": UNSOLD_PRODUCT_STATE}).all())
         # The sold row's predicate is not the index's, so it cannot be answered from it.
         sold_plan = "\n".join(r[0] for r in c.execute(text(
             "EXPLAIN SELECT asin FROM books WHERE product_state = 'AVAILABLE' "
-            "AND public.libex_fold('atlantis') OPERATOR(public.<%) public.libex_fold(title || ' ' || coalesce(subtitle, ''))"
+            "AND public.libex_fold('atlantis') OPERATOR(public.<%) public.libex_fold(normalize(title || ' ' || coalesce(subtitle, ''), NFKC))"
         )).all())
     eng.dispose()
     assert NAME in plan, plan

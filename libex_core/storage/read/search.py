@@ -173,22 +173,31 @@ def _match(sql: _Sql, value: str, folded: str, raw: tuple[str, ...], cjk: bool) 
     expression the trigram index covers, `raw` the plain columns for the
     substring form.
 
-    The substring form compares the columns after NFKC, as the text is, so a
-    stored full-width letter or ideographic space matches what a caller types.
-    That does not need the raw columns' own trigram indexes. A stretch of three
-    or more CJK characters in the text narrows it first through `folded`'s
-    index, which also serves a predicate that repeats an index's own."""
+    The substring form matches a column as it is stored, which the raw columns'
+    trigram indexes answer, or after NFKC, so a stored full-width letter or
+    ideographic space is found by what a caller types. The second can only add
+    to the first. Its narrowing through `folded`'s index needs a stretch of
+    three or more CJK characters in the text that NFKC leaves alone in the
+    stored one; with none, or when the stored text spells the stretch in
+    half-width or decomposed kana or a compatibility ideograph, only the first
+    way applies, as before NFKC was added."""
     if cjk:
         pattern = sql.bind("%" + _like_literal(value) + "%")
         normalized = [f"normalize({column}, NFKC)" for column in raw]
-        predicate = "(" + " OR ".join(f"{n} ILIKE {pattern} {_ESCAPE}" for n in normalized) + ")"
+        arms = [f"{column} ILIKE {pattern} {_ESCAPE}" for column in raw]
         run = _cjk_run(value)
         if run is not None:
             narrow = f"'%' || public.libex_fold(CAST({sql.bind(run)} AS text)) || '%'"
-            predicate = f"({folded} LIKE {narrow} {_ESCAPE} AND {predicate})"
+            after = " OR ".join(f"{n} ILIKE {pattern} {_ESCAPE}" for n in normalized)
+            arms.append(f"({folded} LIKE {narrow} {_ESCAPE} AND ({after}))")
+        predicate = "(" + " OR ".join(arms) + ")"
         length = sql.bind(float(len(value)))
         # Scored against the field that matched: the shorter one when both do.
-        matched = ", ".join(f"CASE WHEN {n} ILIKE {pattern} {_ESCAPE} THEN char_length({n}) END" for n in normalized)
+        matched = ", ".join(
+            f"CASE WHEN {c} ILIKE {pattern} {_ESCAPE} THEN char_length({c}) "
+            f"WHEN {n} ILIKE {pattern} {_ESCAPE} THEN char_length({n}) END"
+            for c, n in zip(raw, normalized)
+        )
         return predicate, f"(CAST({length} AS real) / greatest(least({matched}), 1))"
     query = f"public.libex_fold(CAST({sql.bind(value)} AS text))"
     return f"{query} OPERATOR(public.<%) {folded}", f"public.word_similarity({query}, {folded})"
@@ -544,16 +553,36 @@ _SQUASHED = "regexp_replace(public.libex_fold({name}), '[\\W_]+', '', 'g')"
 
 _UNSOLD = f"product_state = '{UNSOLD_PRODUCT_STATE}'"
 
+# The text the unsold index holds: the title and subtitle after NFKC, folded. The
+# reader repeats it character for character, or the planner will not use the index.
+_FILL_FOLDED = "public.libex_fold(normalize(b.title || ' ' || coalesce(b.subtitle, ''), NFKC))"
+
+
+def _trigram_count(value: str) -> int:
+    """How many trigrams pg_trgm takes from the LIKE pattern '%value%'. Words
+    are runs of letters and digits, padded with two blanks before and one after
+    except at the wildcards. A pattern with none can only be answered by reading
+    the whole index."""
+    words = [(m.start(), m.end()) for m in re.finditer(r"[^\W_]+", value)]
+    total = 0
+    for i, (start, end) in enumerate(words):
+        before = 0 if i == 0 and start == 0 else 2
+        after = 0 if i == len(words) - 1 and end == len(value) else 1
+        total += max(0, (end - start) + before + after - 2)
+    return total
+
 
 @dataclass(frozen=True, slots=True)
 class FillCandidate:
     """One unsold book that may be added to a search, without its record.
 
-    `ws`, `cov`, `series_ws` and `series_cov` are the match components (None
-    for a person match and for a book with no series); `folded_title` is the
-    folded title and subtitle the components were measured on. They are
-    pg_trgm's own float4 values, so a ratio of exactly 0.9 arrives as
-    0.8999999762, and a rule compared against a threshold has to expect that."""
+    `ws` and `cov` are the title match components: None for a person match, and
+    for a CJK title both hold the length score. The series fields are None for a
+    person match, for a CJK title and for a book with no series. `folded_title`
+    is the folded title and subtitle, after NFKC, that the title components were
+    measured on. The components are pg_trgm's own float4 values, so a ratio of
+    exactly 0.9 arrives as 0.8999999762, and a rule compared against a
+    threshold has to expect that."""
 
     asin: str
     region: str
@@ -572,8 +601,8 @@ class FillCandidate:
 class FillScan:
     """What a candidate read found. `skipped` is None for a read that ran, and
     otherwise says why none did: "broad" (the candidates reached the scan
-    limit), "cjk_unindexed" (CJK text with no stretch of three
-    characters, which no trigram index can answer) or "unmatchable" (no letter
+    limit), "cjk_unindexed" (CJK text no trigram index can
+    answer: two characters in one word, say) or "unmatchable" (no letter
     or digit to match)."""
 
     candidates: list[FillCandidate]
@@ -627,7 +656,16 @@ def _fill_title_query(
 ) -> tuple[str, dict[str, Any]]:
     sql = _Sql()
     if cjk:
-        predicate, score = _match(sql, title, _BOOK_FOLDED, ("b.title", "b.subtitle"), True)
+        # Narrowed through the unsold index by the whole text, which is NFKC
+        # and folded on both sides, then compared as the text is, after NFKC.
+        pattern = sql.bind("%" + _like_literal(title) + "%")
+        narrow = f"public.libex_fold(CAST({pattern} AS text))"
+        normalized = ("normalize(b.title, NFKC)", "normalize(b.subtitle, NFKC)")
+        after = " OR ".join(f"{n} ILIKE {pattern} {_ESCAPE}" for n in normalized)
+        predicate = f"{_FILL_FOLDED} LIKE {narrow} {_ESCAPE} AND ({after})"
+        length = sql.bind(float(len(title)))
+        matched = ", ".join(f"CASE WHEN {n} ILIKE {pattern} {_ESCAPE} THEN char_length({n}) END" for n in normalized)
+        score = f"(CAST({length} AS real) / greatest(least({matched}), 1))"
         source = (
             f"WITH k AS (SELECT b.asin, b.region FROM books b WHERE {_eligible(sql, 'b', region)} AND {predicate}) "
         )
@@ -642,7 +680,7 @@ def _fill_title_query(
         series_query = f"public.libex_fold(CAST({sql.bind(series)} AS text))"
         source = (
             f"WITH t AS (SELECT b.asin, b.region FROM books b WHERE {_eligible(sql, 'b', region)} "
-            f"AND {query} OPERATOR(public.<%) {_BOOK_FOLDED}), "
+            f"AND {query} OPERATOR(public.<%) {_FILL_FOLDED}), "
             "s AS (SELECT bs.book_asin AS asin, bs.book_region AS region FROM series se "
             "JOIN book_series bs ON bs.series_asin = se.asin AND bs.series_region = se.region "
             "JOIN books b ON b.asin = bs.book_asin AND b.region = bs.book_region "
@@ -651,8 +689,8 @@ def _fill_title_query(
             f"AND {_eligible(sql, 'b', region)}), "
             "k AS (SELECT asin, region FROM t UNION SELECT asin, region FROM s) "
         )
-        ws = f"public.word_similarity({query}, {_BOOK_FOLDED})"
-        cov = f"public.similarity({query}, {_BOOK_FOLDED})"
+        ws = f"public.word_similarity({query}, {_FILL_FOLDED})"
+        cov = f"public.similarity({query}, {_FILL_FOLDED})"
         series_columns = "sr.series_title, sr.series_position, sr.series_ws, sr.series_cov"
         lateral = (
             "LEFT JOIN LATERAL (SELECT se.title AS series_title, bs.position AS series_position, "
@@ -665,7 +703,7 @@ def _fill_title_query(
     where = _person_filters(sql, author, narrator)
     statement = (
         f"{source}SELECT b.asin AS asin, CAST(b.region AS text) AS region, b.title AS title, b.subtitle AS subtitle, "
-        f"{_BOOK_FOLDED} AS folded_title, {ws} AS ws, {cov} AS cov, {series_columns} "
+        f"{_FILL_FOLDED} AS folded_title, {ws} AS ws, {cov} AS cov, {series_columns} "
         f"FROM k JOIN books b ON b.asin = k.asin AND b.region = k.region {lateral}"
         f"{'WHERE ' + ' AND '.join(where) + ' ' if where else ''}"
         f"ORDER BY cov DESC, ws DESC, b.asin LIMIT {int(scan_limit) + 1}"
@@ -710,7 +748,7 @@ async def fill_title_candidates(
     if field is None or not _matchable(field[0], series_text, *people):
         return FillScan([], "unmatchable")
     value, cjk = field
-    if cjk and _cjk_run(value) is None:
+    if cjk and _trigram_count(value) == 0:
         return FillScan([], "cjk_unindexed")
     await _prepare_fill(session)
     statement, params = _fill_title_query(value, series_text or value, cjk, region, *people, max_scan)
@@ -735,14 +773,14 @@ def _fill_person_query(
         driver = (
             "SELECT bn.book_asin AS asin, bn.book_region AS region FROM narrators nr "
             "JOIN book_narrator bn ON bn.narrator_name = nr.name "
-            f"WHERE {_person_condition(sql, 'nr.name', narrator)}"
+            f"WHERE bn.book_region = CAST({sql.bind(region)} AS region_enum) AND {_person_condition(sql, 'nr.name', narrator)}"
         )
         others = []
     where = [_eligible(sql, "b", region), *others]
     statement = (
         f"WITH m AS (SELECT DISTINCT asin, region FROM ({driver}) d) "
         "SELECT b.asin AS asin, CAST(b.region AS text) AS region, b.title AS title, b.subtitle AS subtitle, "
-        f"{_BOOK_FOLDED} AS folded_title, CAST(NULL AS real) AS ws, CAST(NULL AS real) AS cov, "
+        f"{_FILL_FOLDED} AS folded_title, CAST(NULL AS real) AS ws, CAST(NULL AS real) AS cov, "
         "sr.series_title, sr.series_position, CAST(NULL AS real) AS series_ws, CAST(NULL AS real) AS series_cov "
         "FROM m JOIN books b ON b.asin = m.asin AND b.region = m.region "
         "LEFT JOIN LATERAL (SELECT se.title AS series_title, bs.position AS series_position, "
@@ -771,7 +809,7 @@ async def fill_person_candidates(
 
     Ordered by series name, series position as a number, release date newest
     first, title and ASIN, so a series stays together and in order, and cut at
-    `limit` (500) in that order.
+    `limit` (FILL_PERSON_LIMIT by default) in that order.
 
     The session should be fresh: the first statement run on it is the timeout."""
     names = [_clean(n) for n in (author, narrator)]

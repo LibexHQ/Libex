@@ -20,6 +20,7 @@ from sqlalchemy.schema import CreateIndex
 # Local
 from libex_core.storage import models
 from libex_core.storage.read import search
+from libex_core.storage.upgrade import include_object_for
 from tests.libex_core.test_fold_function_text import _load
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -59,10 +60,10 @@ def test_the_predicate_literal_is_the_shared_constant_everywhere():
 
 
 def test_the_readers_expression_is_the_indexs_expression():
-    expression = "public.libex_fold(title || ' ' || coalesce(subtitle, ''))"
+    expression = "public.libex_fold(normalize(title || ' ' || coalesce(subtitle, ''), NFKC))"
     assert expression in HOSTED.TAIL
-    assert search._BOOK_FOLDED == "public.libex_fold(b.title || ' ' || coalesce(b.subtitle, ''))"
-    assert search._BOOK_FOLDED.replace("b.", "") == expression
+    assert search._FILL_FOLDED == "public.libex_fold(normalize(b.title || ' ' || coalesce(b.subtitle, ''), NFKC))"
+    assert search._FILL_FOLDED.replace("b.", "") == expression
 
 
 def test_the_revisions_follow_the_current_head_in_each_chain():
@@ -100,7 +101,6 @@ def test_the_core_chain_builds_it_plainly_and_only_on_postgres():
 
 
 def test_alembic_compare_leaves_the_index_to_the_migrations():
-    from libex_core.storage.upgrade import include_object_for
     index = _model_index()
     for dialect in ("postgresql", "sqlite"):
         assert include_object_for(dialect)(index, NAME, "index", False, None) is False

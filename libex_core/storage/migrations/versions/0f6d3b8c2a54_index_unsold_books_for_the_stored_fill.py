@@ -6,7 +6,8 @@ Create Date: 2026-12-23
 
 The same index, under the same name and definition, as the hosted chain's
 0f6d3b8c2a54, which says why it exists: a partial trigram index over the folded
-title and subtitle of the books with product_state NOT_AVAILABLE_FOR_PURCHASE.
+title and subtitle, after NFKC, of the books with product_state
+NOT_AVAILABLE_FOR_PURCHASE.
 Postgres only: the revision does nothing on SQLite, which has neither trigram
 indexes nor the function.
 
@@ -27,7 +28,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 NAME = 'ix_books_unsold_fold_title_gin'
 TAIL = (
-    "books USING gin (public.libex_fold(title || ' ' || coalesce(subtitle, '')) public.gin_trgm_ops) "
+    "books USING gin (public.libex_fold(normalize(title || ' ' || coalesce(subtitle, ''), NFKC)) public.gin_trgm_ops) "
     "WHERE product_state = 'NOT_AVAILABLE_FOR_PURCHASE'"
 )
 

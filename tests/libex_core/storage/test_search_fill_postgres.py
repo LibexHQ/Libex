@@ -92,6 +92,11 @@ async def _catalog(session):
         _unsold("B0CJKPCT00", "魔法使い100％の本"),
         _unsold("B0CJKUNDER", "魔法使いＸ本"),
         _book("B0CJKSOLD1", "魔法使いの弟子", product_state="AVAILABLE"),
+        # Half-width kana, decomposed kana and a compatibility ideograph.
+        _unsold("B0CJKHALF1", "ﾊﾘｰ・ﾎﾟｯﾀｰと賢者の石"),
+        _unsold("B0CJKNFD01", "こ\u3099うえんの魔法使い"),
+        _unsold("B0CJKCOMP1", "\uf900の物語と魔法使い"),
+        _unsold("B0CJKSPAC2", "東野\u3000圭吾の探偵"),
     ])
     session.add_all([
         _author(1, "J. R. R. Tolkien"), _author(2, "Eoin Colfer"), _author(3, "Sébastien Fitzek"),
@@ -399,7 +404,7 @@ async def test_a_skipped_read_runs_no_statement_at_all(engine):
     async with AsyncSession(engine) as s:
         # Two CJK characters have no trigram: the read would scan the region.
         assert (await search.fill_title_candidates(s, "us", "魔法")).skipped == "cjk_unindexed"
-        assert (await search.fill_title_candidates(s, "us", "魔 法")).skipped == "cjk_unindexed"
+        assert (await search.fill_title_candidates(s, "us", "魔")).skipped == "cjk_unindexed"
         assert (await search.fill_title_candidates(s, "us", "...")).skipped == "unmatchable"
         assert (await search.fill_person_candidates(s, "us", author="...")).skipped == "unmatchable"
     assert seen == []
@@ -437,6 +442,26 @@ async def test_a_full_width_percent_is_a_character_in_the_cjk_read(fresh):
     assert (await search.fill_title_candidates(fresh, "us", "魔法使い％")).candidates == []
 
 
+async def test_a_stored_half_width_decomposed_or_compatibility_spelling_is_found(fresh):
+    """The unsold index holds the title after NFKC, so the spellings the shared
+    match cannot reach are found by the fill."""
+    half = await search.fill_title_candidates(fresh, "us", "ハリー・ポッターと賢者の石")
+    assert _asins(half) == ["B0CJKHALF1"]
+    nfd = await search.fill_title_candidates(fresh, "us", "公園の魔法使い")
+    assert _asins(nfd) == ["B0CJKNFD01"]
+    comp = await search.fill_title_candidates(fresh, "us", "\u8c48の物語と魔法使い")
+    assert _asins(comp) == ["B0CJKCOMP1"]
+    # Not the other way round, and not a neighbour.
+    assert (await search.fill_title_candidates(fresh, "us", "ハリー・ポッターと魔法の石")).candidates == []
+    assert (await search.fill_title_candidates(fresh, "us", "公園の賢者の石")).candidates == []
+
+
+async def test_a_spaced_cjk_text_is_read_through_the_index_and_found_across_a_wide_space(fresh):
+    scan = await search.fill_title_candidates(fresh, "us", "東野 圭吾")
+    assert scan.skipped is None and _asins(scan) == ["B0CJKSPAC2"]
+    assert (await search.fill_title_candidates(fresh, "us", "東野 次郎")).candidates == []
+
+
 async def test_the_cjk_read_can_use_the_partial_index(engine):
     """With the full folded index gone the only trigram index left is the
     partial one, so the plan shows whether the read's predicate can use it.
@@ -448,6 +473,8 @@ async def test_the_cjk_read_can_use_the_partial_index(engine):
     plan = await _plan(engine, statement, params, bitmap_only=True)
     assert _narrows_through(plan, "ix_books_unsold_fold_title_gin", "libex_fold("), plan
     assert "~~ '%魔法使いの弟子%'" in plan, plan
+    spaced, spaced_params = search._fill_title_query("東野 圭吾", "東野 圭吾", True, "us", None, None, 1000)
+    assert _narrows_through(await _plan(engine, spaced, spaced_params, bitmap_only=True), "ix_books_unsold_fold_title_gin", "libex_fold("), spaced
     drifted = statement.replace(f"product_state = '{UNSOLD}'", "product_state = 'AVAILABLE'")
     assert drifted != statement
     other = await _plan(engine, drifted, params, bitmap_only=True)

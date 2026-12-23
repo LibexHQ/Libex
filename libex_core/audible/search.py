@@ -4,8 +4,9 @@ that backs a quick search.
 
 build_search_params turns a caller's filters into the paging and filter
 parameters Audible's catalog search takes, and checks the two numbers that
-bound it. fetch_search_products sends them and returns the matching products
-raw. fetch_suggestion_asins asks the suggestions endpoint what a partial
+bound it. fetch_search_page sends them and returns the matching products
+raw with the total Audible reported; fetch_search_products is the same
+without the total. fetch_suggestion_asins asks the suggestions endpoint what a partial
 query resolves to and returns the book ASINs it names.
 
 Nothing here validates what a caller typed. Search text goes to Audible
@@ -30,7 +31,7 @@ SEARCH_SUGGESTIONS_PATH = "/1.0/searchsuggestions"
 MAX_SEARCH_RESULTS = 50
 
 # Audible serves real rows only while offset + limit <= 500. Past that it
-# answers HTTP 200 with a repeating plateau page (measured live, S0b). The
+# answers HTTP 200 with a repeating plateau page (measured live). The
 # edge is on offset + limit, not on a page number. Not enforced here.
 AUDIBLE_SEARCH_OFFSET_CEILING = 500
 

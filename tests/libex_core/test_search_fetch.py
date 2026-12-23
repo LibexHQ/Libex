@@ -220,7 +220,7 @@ def test_audible_search_offset_ceiling_is_500():
 
 @pytest.mark.parametrize("total", [0, 1, 37, 1038])
 async def test_fetch_search_page_returns_a_valid_total(total):
-    products = [{"asin": "B000000001"}]
+    products = [{"asin": "B000000001"}, {"asin": "B000000009"}]
     get = AsyncMock(return_value={"products": products, "total_results": total})
     got, got_total = await fetch_search_page(get, "us", {})
     assert got == products
@@ -249,6 +249,12 @@ async def test_fetch_search_page_treats_an_unusable_total_as_unknown(bad):
     got, got_total = await fetch_search_page(get, "us", {})
     assert got_total is None
     assert got == products
+
+
+async def test_fetch_search_page_passes_a_non_us_region_through():
+    get = AsyncMock(return_value={"products": [], "total_results": 0})
+    await fetch_search_page(get, "jp", {})
+    assert get.await_args.args[0] == "jp"
 
 
 async def test_fetch_search_page_missing_total_is_none_not_zero():

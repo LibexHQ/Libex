@@ -21,7 +21,7 @@ from libex_core.storage.upgrade import VERSION_TABLE
 from tests.libex_core._cli_lookup_support import CASE_IDS, CASES, EGRESS, install_session
 from tests.libex_core._db_support import ALL_DB_COMMANDS, loads
 
-HEAD = "c5e8a2d94f16"
+HEAD = "0f6d3b8c2a54"
 
 
 def _error(message, code):

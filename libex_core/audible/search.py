@@ -26,9 +26,13 @@ from libex_core.audible.client import AudibleGet, validate_region
 SEARCH_PATH = "/1.0/catalog/products/"
 SEARCH_SUGGESTIONS_PATH = "/1.0/searchsuggestions"
 
-# Audible's cap on one page of catalog search results. Audible also stops
-# returning results past page 9; that is its behaviour, not enforced here.
+# Audible's cap on one page of catalog search results.
 MAX_SEARCH_RESULTS = 50
+
+# Audible serves real rows only while offset + limit <= 500. Past that it
+# answers HTTP 200 with a repeating plateau page (measured live, S0b). The
+# edge is on offset + limit, not on a page number. Not enforced here.
+AUDIBLE_SEARCH_OFFSET_CEILING = 500
 
 
 def _generate_session_id() -> str:
@@ -86,17 +90,19 @@ def build_search_params(
     return params
 
 
-async def fetch_search_products(
+async def fetch_search_page(
     get: AudibleGet, region: str, params: dict[str, Any]
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], int | None]:
     """
     Runs a catalog search in one region, through `get`, and returns the
-    products Audible matched, raw.
+    products Audible matched, raw, with the `total_results` it reported.
 
     `params` is what build_search_params returned. The response groups and
     image sizes are added here, so Audible returns full product metadata
-    directly and no per-book re-fetch is needed. A NotFoundException or
-    AudibleAPIException from `get` propagates as it is.
+    directly and no per-book re-fetch is needed. The total is None unless
+    Audible sent a non-negative int (a bool, float, string or missing value
+    counts as unknown); it is never guessed and never raises. A
+    NotFoundException or AudibleAPIException from `get` propagates as it is.
     """
     region = validate_region(region)
     request = {
@@ -105,7 +111,21 @@ async def fetch_search_products(
         "image_sizes": IMAGE_SIZES,
     }
     data = await get(region, SEARCH_PATH, request)
-    return data.get("products", [])
+    total = data.get("total_results")
+    if type(total) is not int or total < 0:
+        total = None
+    return data.get("products", []), total
+
+
+async def fetch_search_products(
+    get: AudibleGet, region: str, params: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """
+    Runs a catalog search in one region, through `get`, and returns the
+    products Audible matched, raw. fetch_search_page without the total.
+    """
+    products, _ = await fetch_search_page(get, region, params)
+    return products
 
 
 async def fetch_suggestion_asins(

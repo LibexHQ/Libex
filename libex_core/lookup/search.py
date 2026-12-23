@@ -51,10 +51,12 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("libex")
 
-# Audible's catalog search returns a full page under HTTP 200 past roughly its
-# tenth page rather than an error or an empty list, so a caller paging until
-# empty would never stop. Stopping at 9 is deliberately conservative, not the
-# measured edge; the hosted routes enforce the same bound.
+# Past offset + limit > 500 (AUDIBLE_SEARCH_OFFSET_CEILING) Audible's catalog
+# search returns a repeating full page under HTTP 200 rather than an error or
+# an empty list, so a caller paging until empty would never stop. The edge is
+# on offset + limit, not a page number. Stopping at page 9 is deliberately
+# conservative (it is exact only at limit 50); the hosted routes enforce the
+# same bound.
 MAX_SEARCH_PAGE = 9
 
 # The number of results the Audiobookshelf-shaped search asks for.

@@ -176,18 +176,26 @@ def _match(sql: _Sql, value: str, folded: str, raw: tuple[str, ...], cjk: bool) 
     The substring form matches a column as it is stored, which the raw columns'
     trigram indexes answer, or after NFKC, so a stored full-width letter or
     ideographic space is found by what a caller types. The second can only add
-    to the first. Its narrowing through `folded`'s index needs a stretch of
-    three or more CJK characters in the text that NFKC leaves alone in the
-    stored one; with none, or when the stored text spells the stretch in
-    half-width or decomposed kana or a compatibility ideograph, only the first
-    way applies, as before NFKC was added."""
+    to the first, and narrows through `folded`'s index: by a stretch of three or
+    more CJK characters in the text, which NFKC leaves alone in the stored one,
+    or else, for a text with spaces, by the text with each space written as an
+    ideographic one, which has the trigrams of the plain space. Otherwise, or
+    when the stored text spells the stretch in half-width or decomposed kana or
+    a compatibility ideograph, or mixes both kinds of space, only the first way
+    applies, as before NFKC was added."""
     if cjk:
         pattern = sql.bind("%" + _like_literal(value) + "%")
         normalized = [f"normalize({column}, NFKC)" for column in raw]
         arms = [f"{column} ILIKE {pattern} {_ESCAPE}" for column in raw]
         run = _cjk_run(value)
+        wide = "%" + _like_literal(value.replace(" ", "\u3000")) + "%"
         if run is not None:
             narrow = f"'%' || public.libex_fold(CAST({sql.bind(run)} AS text)) || '%'"
+        elif " " in value and _trigram_count(value) > 0:
+            narrow = f"public.libex_fold(CAST({sql.bind(wide)} AS text))"
+        else:
+            narrow = None
+        if narrow is not None:
             after = " OR ".join(f"{n} ILIKE {pattern} {_ESCAPE}" for n in normalized)
             arms.append(f"({folded} LIKE {narrow} {_ESCAPE} AND ({after}))")
         predicate = "(" + " OR ".join(arms) + ")"

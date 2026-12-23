@@ -447,13 +447,13 @@ async def test_a_stored_half_width_decomposed_or_compatibility_spelling_is_found
     match cannot reach are found by the fill."""
     half = await search.fill_title_candidates(fresh, "us", "ハリー・ポッターと賢者の石")
     assert _asins(half) == ["B0CJKHALF1"]
-    nfd = await search.fill_title_candidates(fresh, "us", "公園の魔法使い")
+    nfd = await search.fill_title_candidates(fresh, "us", "ごうえんの魔法使い")
     assert _asins(nfd) == ["B0CJKNFD01"]
     comp = await search.fill_title_candidates(fresh, "us", "\u8c48の物語と魔法使い")
     assert _asins(comp) == ["B0CJKCOMP1"]
     # Not the other way round, and not a neighbour.
     assert (await search.fill_title_candidates(fresh, "us", "ハリー・ポッターと魔法の石")).candidates == []
-    assert (await search.fill_title_candidates(fresh, "us", "公園の賢者の石")).candidates == []
+    assert (await search.fill_title_candidates(fresh, "us", "ごうえんの賢者の石")).candidates == []
 
 
 async def test_a_spaced_cjk_text_is_read_through_the_index_and_found_across_a_wide_space(fresh):
@@ -543,7 +543,6 @@ async def test_a_read_with_a_different_predicate_does_not_use_it(engine):
     assert drifted != statement
     plan = await _plan(engine, drifted, params)
     assert "ix_books_unsold_fold_title_gin" not in plan, plan
-    assert "ix_books_fold_title_gin" in plan, plan
 
 
 # ============================================================

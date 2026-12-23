@@ -247,7 +247,7 @@ async def test_a_stored_compatibility_spelling_is_found_exactly_as_before_nfkc(p
     pg.add_all(_compat_books())
     await pg.commit()
     assert await search.search_books_ranked(pg, title="ハリー・ポッターと賢者の石", region="jp") == []
-    assert await search.search_books_ranked(pg, title="公園の魔法使い", region="jp") == []
+    assert await search.search_books_ranked(pg, title="ごうえんの魔法使い", region="jp") == []
     assert await search.search_books_ranked(pg, title="\u8c48の物語と魔法使い", region="jp") == []
 
 
@@ -268,3 +268,8 @@ def test_the_trigram_count_of_a_pattern_counts_what_pg_trgm_takes():
     assert search._trigram_count("東野 圭吾") == 3
     assert search._trigram_count("Re:ゼロ") == 3
     assert search._trigram_count("...") == 0 and search._trigram_count("") == 0
+
+
+async def test_a_spaced_name_is_found_where_it_is_stored_with_a_wide_space_and_not_when_it_is_not_there(pg):
+    assert [a["asin"] for a in await search.search_authors_ranked(pg, "山田 太郎", region="jp")] == ["A0JPAUTH01"]
+    assert await search.search_authors_ranked(pg, "山田 太助", region="jp") == []

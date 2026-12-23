@@ -82,7 +82,7 @@ def test_upgrade_builds_a_valid_partial_trigram_index_on_the_unsold_rows(db):
     valid, definition = _index(sync_url)
     assert valid
     assert "USING gin" in definition and "gin_trgm_ops" in definition
-    assert "libex_fold(normalize(((title || ' '::text) || COALESCE(subtitle, ''::text)), NFKC))" in definition
+    assert "libex_fold(normalize(((title || ' '::text) || coalesce(subtitle, ''::text)), nfkc))" in definition.lower()
     assert f"WHERE (product_state = '{UNSOLD_PRODUCT_STATE}'::text)" in definition
 
 

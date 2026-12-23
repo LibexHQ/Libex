@@ -82,7 +82,11 @@ def _assert_indexed(plan, table):
 
 async def test_a_spaced_name_is_answered_from_an_index(big):
     statement, params = search._entity_query("authors", "a", "name", "東野 圭吾", True, False, "jp", 10, "asin")
-    _assert_indexed(await _plan(big, statement, params), "authors")
+    plan = await _plan(big, statement, params)
+    _assert_indexed(plan, "authors")
+    # Both ways in: the raw name index and the folded one, which holds a wide space.
+    assert "ix_authors_name_trgm" in plan and "ix_authors_fold_name_gin" in plan, plan
+    assert "'%東野\u3000圭吾%'" in plan, plan
 
 
 async def test_a_spaced_name_that_nothing_stores_is_answered_from_an_index_too(big):

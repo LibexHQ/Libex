@@ -18,7 +18,11 @@ is answered from the popular end of the catalog first. A search by author,
 narrator or series starts from the matching people or series and reaches their
 books by primary key, instead of probing every book. Japanese, Chinese and
 Korean text has no word boundaries, so word similarity is useless for it; it is
-matched as a substring and ranked by length.
+matched as a substring, after NFKC on both sides, and ranked by length.
+
+The stored fill at the end of the module reads the other way round: the books
+Audible no longer sells, as light candidate rows with their match components,
+for the caller to tier and place.
 
 The record returned is the one the single lookups return: the same relations, the
 same dict builder, the series positions read for all of the books together.
@@ -28,6 +32,7 @@ same dict builder, the series positions read for all of the books together.
 import json
 import re
 import unicodedata
+from dataclasses import dataclass
 from typing import Any
 
 # Third party
@@ -36,7 +41,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 # Local
-from libex_core.storage.models import Author, Book, Series, book_series
+from libex_core.storage.models import UNSOLD_PRODUCT_STATE, Author, Book, Series, book_series
 from libex_core.storage.read._compat import dialect_name
 from libex_core.storage.read.people import merge_author_rows
 from libex_core.storage.read.series import series_to_dict
@@ -128,8 +133,28 @@ class _Sql:
         return f":{name}"
 
 
+# Every LIKE and ILIKE here names its escape character, so the pattern means the
+# same whatever the server's default is. E'\\' is one backslash.
+_ESCAPE = "ESCAPE E'\\\\'"
+
+
 def _like_literal(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def contains_cjk(value: str) -> bool:
+    """Whether the text has Japanese, Chinese or Korean characters, the ones
+    matched as a substring because they have no word boundaries."""
+    return _CJK.search(value) is not None
+
+
+def _cjk_run(value: str) -> str | None:
+    """The longest stretch of at least three CJK characters, or None. A
+    trigram index can answer a LIKE only from three or more consecutive
+    characters, and in text matched as a substring any such stretch has to be
+    in a stored text that matches."""
+    runs = re.findall(_CJK.pattern + "{3,}", value)
+    return max(runs, key=len, default=None)
 
 
 def _clean(value: str | None) -> str | None:
@@ -146,13 +171,24 @@ def _without_stopwords(value: str) -> str:
 def _match(sql: _Sql, value: str, folded: str, raw: tuple[str, ...], cjk: bool) -> tuple[str, str]:
     """(predicate, score) of `value` against a column. `folded` is the folded
     expression the trigram index covers, `raw` the plain columns for the
-    substring form."""
+    substring form.
+
+    The substring form compares the columns after NFKC, as the text is, so a
+    stored full-width letter or ideographic space matches what a caller types.
+    That does not need the raw columns' own trigram indexes. A stretch of three
+    or more CJK characters in the text narrows it first through `folded`'s
+    index, which also serves a predicate that repeats an index's own."""
     if cjk:
         pattern = sql.bind("%" + _like_literal(value) + "%")
-        predicate = "(" + " OR ".join(f"{column} ILIKE {pattern}" for column in raw) + ")"
+        normalized = [f"normalize({column}, NFKC)" for column in raw]
+        predicate = "(" + " OR ".join(f"{n} ILIKE {pattern} {_ESCAPE}" for n in normalized) + ")"
+        run = _cjk_run(value)
+        if run is not None:
+            narrow = f"'%' || public.libex_fold(CAST({sql.bind(run)} AS text)) || '%'"
+            predicate = f"({folded} LIKE {narrow} {_ESCAPE} AND {predicate})"
         length = sql.bind(float(len(value)))
         # Scored against the field that matched: the shorter one when both do.
-        matched = ", ".join(f"CASE WHEN {column} ILIKE {pattern} THEN char_length({column}) END" for column in raw)
+        matched = ", ".join(f"CASE WHEN {n} ILIKE {pattern} {_ESCAPE} THEN char_length({n}) END" for n in normalized)
         return predicate, f"(CAST({length} AS real) / greatest(least({matched}), 1))"
     query = f"public.libex_fold(CAST({sql.bind(value)} AS text))"
     return f"{query} OPERATOR(public.<%) {folded}", f"public.word_similarity({query}, {folded})"
@@ -463,3 +499,292 @@ async def search_series_ranked(
         {**series_to_dict(s), "bookCount": counts.get(k, 0)}
         for k, s in ((k, series[k]) for k in keys if k in series)
     ]
+
+
+# ============================================================
+# STORED FILL: the unsold books a search may add
+# ============================================================
+# Reads the books Audible still lists but no longer sells. It returns light
+# rows with the raw match components; tiering and placement are the caller's.
+# A score never leaves this module in a response: the rows are built into
+# records only by `hydrate_fill_books`, which returns the same dict every
+# single lookup does.
+
+# Every statement of a fill gives up after this long and the caller serves its
+# other answer instead.
+FILL_STATEMENT_TIMEOUT_MS = 300
+
+# A title search whose candidates reach FILL_MAX_SCAN + 1 is too broad to tier:
+# ranking a truncated set could drop the best match, so it returns no
+# candidates and says so. Measured on the 2026-12-22 dump (4.9M books, 204,252
+# unsold) over 929 title reads: the must-hit battery tops out at 138
+# candidates, series names at 251 (us "Halo", ca "Star Wars: Legends") and a
+# series name with its position at 209, and no read that finished inside the
+# 300 ms timeout returned more than 209. What passes 500 is a one-word flood
+# ("Le" 4,925, "Life" 3,197, "The" 25,321), which the timeout would take anyway.
+FILL_MAX_SCAN = 500
+
+# A person's unsold books are read in series order, at most this many.
+FILL_PERSON_LIMIT = 500
+
+# Rows hydrated at once: a page of results is at most MAX_LIMIT, and the IN list
+# sent to the driver stays that small.
+FILL_HYDRATE_LIMIT = MAX_LIMIT
+
+# A series position that is a number, for ordering as one. Anything else sorts
+# last and keeps its stored text.
+_POSITION_NUMBER = (
+    "CASE WHEN bs.position ~ '^\\s*[0-9]{1,9}(\\.[0-9]{1,9})?\\s*$' "
+    "THEN CAST(bs.position AS numeric) END"
+)
+
+# A name with its case, accents, punctuation and spaces removed, for the exact
+# comparison of two names ("J.R.R. Tolkien" and "J. R. R. Tolkien" agree).
+_SQUASHED = "regexp_replace(public.libex_fold({name}), '[\\W_]+', '', 'g')"
+
+_UNSOLD = f"product_state = '{UNSOLD_PRODUCT_STATE}'"
+
+
+@dataclass(frozen=True, slots=True)
+class FillCandidate:
+    """One unsold book that may be added to a search, without its record.
+
+    `ws`, `cov`, `series_ws` and `series_cov` are the match components (None
+    for a person match and for a book with no series); `folded_title` is the
+    folded title and subtitle the components were measured on."""
+
+    asin: str
+    region: str
+    title: str
+    subtitle: str | None
+    folded_title: str
+    ws: float | None
+    cov: float | None
+    series_title: str | None
+    series_position: str | None
+    series_ws: float | None
+    series_cov: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class FillScan:
+    """What a candidate read found. `skipped` is None for a read that ran, and
+    otherwise says why none did: "broad" (the candidates reached the scan
+    limit), "cjk_unindexed" (CJK text with no stretch of three
+    characters, which no trigram index can answer) or "unmatchable" (no letter
+    or digit to match)."""
+
+    candidates: list[FillCandidate]
+    skipped: str | None = None
+
+
+async def _prepare_fill(session: AsyncSession) -> None:
+    """The first statement is the timeout, so nothing a fill runs is unbounded."""
+    if dialect_name(session) != "postgresql":
+        raise NotImplementedError("the stored fill needs PostgreSQL with the pg_trgm and unaccent extensions")
+    await session.execute(text(f"SET LOCAL statement_timeout = {int(FILL_STATEMENT_TIMEOUT_MS)}"))
+    await session.execute(text("SET LOCAL transaction_read_only = on"))
+    await session.execute(text("SET LOCAL jit = off"))
+    await session.execute(text(f"SET LOCAL work_mem = '{SEARCH_WORK_MEM}'"))
+    await session.execute(text(f"SET LOCAL pg_trgm.word_similarity_threshold = {WORD_SIMILARITY_THRESHOLD}"))
+
+
+def _eligible(sql: _Sql, alias: str, region: str) -> str:
+    """The one place that says which books are fill candidates."""
+    return f"{alias}.region = CAST({sql.bind(region)} AS region_enum) AND {alias}.{_UNSOLD}"
+
+
+def _person_condition(sql: _Sql, name_column: str, name: str) -> str:
+    """Folded trigram prefilter (the index), then the exact squashed equality."""
+    query = sql.bind(name)
+    return (
+        f"public.libex_fold(CAST({query} AS text)) OPERATOR(public.<%) public.libex_fold({name_column}) "
+        f"AND {_SQUASHED.format(name=name_column)} = {_SQUASHED.format(name=f'CAST({query} AS text)')}"
+    )
+
+
+def _person_filters(sql: _Sql, author: str | None, narrator: str | None) -> list[str]:
+    """Conditions on a book `b` that each supplied person is one of its people."""
+    filters = []
+    if author is not None:
+        filters.append(
+            "EXISTS (SELECT 1 FROM author_book ab JOIN authors au ON au.id = ab.author_id "
+            "WHERE ab.book_asin = b.asin AND ab.book_region = b.region AND "
+            f"{_person_condition(sql, 'au.name', author)})"
+        )
+    if narrator is not None:
+        filters.append(
+            "EXISTS (SELECT 1 FROM book_narrator bn WHERE bn.book_asin = b.asin AND bn.book_region = b.region AND "
+            f"{_person_condition(sql, 'bn.narrator_name', narrator)})"
+        )
+    return filters
+
+
+def _fill_title_query(
+    title: str, series: str, cjk: bool, region: str, author: str | None, narrator: str | None, scan_limit: int,
+) -> tuple[str, dict[str, Any]]:
+    sql = _Sql()
+    if cjk:
+        predicate, score = _match(sql, title, _BOOK_FOLDED, ("b.title", "b.subtitle"), True)
+        source = (
+            f"WITH k AS (SELECT b.asin, b.region FROM books b WHERE {_eligible(sql, 'b', region)} AND {predicate}) "
+        )
+        ws = cov = score
+        series_columns = (
+            "CAST(NULL AS text) AS series_title, CAST(NULL AS text) AS series_position, "
+            "CAST(NULL AS real) AS series_ws, CAST(NULL AS real) AS series_cov"
+        )
+        lateral = ""
+    else:
+        query = f"public.libex_fold(CAST({sql.bind(title)} AS text))"
+        series_query = f"public.libex_fold(CAST({sql.bind(series)} AS text))"
+        source = (
+            f"WITH t AS (SELECT b.asin, b.region FROM books b WHERE {_eligible(sql, 'b', region)} "
+            f"AND {query} OPERATOR(public.<%) {_BOOK_FOLDED}), "
+            "s AS (SELECT bs.book_asin AS asin, bs.book_region AS region FROM series se "
+            "JOIN book_series bs ON bs.series_asin = se.asin AND bs.series_region = se.region "
+            "JOIN books b ON b.asin = bs.book_asin AND b.region = bs.book_region "
+            f"WHERE se.region = CAST({sql.bind(region)} AS region_enum) "
+            f"AND {series_query} OPERATOR(public.<%) public.libex_fold(se.title) "
+            f"AND {_eligible(sql, 'b', region)}), "
+            "k AS (SELECT asin, region FROM t UNION SELECT asin, region FROM s) "
+        )
+        ws = f"public.word_similarity({query}, {_BOOK_FOLDED})"
+        cov = f"public.similarity({query}, {_BOOK_FOLDED})"
+        series_columns = "sr.series_title, sr.series_position, sr.series_ws, sr.series_cov"
+        lateral = (
+            "LEFT JOIN LATERAL (SELECT se.title AS series_title, bs.position AS series_position, "
+            f"public.word_similarity({series_query}, public.libex_fold(se.title)) AS series_ws, "
+            f"public.similarity({series_query}, public.libex_fold(se.title)) AS series_cov "
+            "FROM book_series bs JOIN series se ON se.asin = bs.series_asin AND se.region = bs.series_region "
+            "WHERE bs.book_asin = b.asin AND bs.book_region = b.region "
+            "ORDER BY series_ws DESC, series_cov DESC, se.asin LIMIT 1) sr ON true "
+        )
+    where = _person_filters(sql, author, narrator)
+    statement = (
+        f"{source}SELECT b.asin AS asin, CAST(b.region AS text) AS region, b.title AS title, b.subtitle AS subtitle, "
+        f"{_BOOK_FOLDED} AS folded_title, {ws} AS ws, {cov} AS cov, {series_columns} "
+        f"FROM k JOIN books b ON b.asin = k.asin AND b.region = k.region {lateral}"
+        f"{'WHERE ' + ' AND '.join(where) + ' ' if where else ''}"
+        f"ORDER BY cov DESC, ws DESC, b.asin LIMIT {int(scan_limit) + 1}"
+    )
+    return statement, sql.params
+
+
+def _candidate(row: Any) -> FillCandidate:
+    return FillCandidate(
+        asin=row.asin, region=row.region, title=row.title, subtitle=row.subtitle,
+        folded_title=row.folded_title, ws=row.ws, cov=row.cov,
+        series_title=row.series_title, series_position=row.series_position,
+        series_ws=row.series_ws, series_cov=row.series_cov,
+    )
+
+
+async def fill_title_candidates(
+    session: AsyncSession,
+    region: str,
+    title: str,
+    *,
+    series: str | None = None,
+    author: str | None = None,
+    narrator: str | None = None,
+    max_scan: int = FILL_MAX_SCAN,
+) -> FillScan:
+    """The unsold books of `region` whose title and subtitle, or whose series
+    name, clear the match bar for the text, each with its match components. A
+    supplied author or narrator must also match one of the book's people.
+
+    `series` is the text the series name is matched against (the caller strips
+    a trailing position from it); it defaults to the title text. Stopwords are
+    dropped from the title side and kept on the series side, as they are
+    measured. Candidates are ordered by coverage, then word similarity, then
+    ASIN, so the order is the same on every request. Reaching `max_scan + 1`
+    candidates returns none, flagged "broad": a truncated set is never scored.
+
+    The session should be fresh: the first statement run on it is the timeout."""
+    field = _field("title", title)
+    series_text = _clean(series if series is not None else title)
+    people = [_clean(p) for p in (author, narrator)]
+    if field is None or not _matchable(field[0], series_text, *people):
+        return FillScan([], "unmatchable")
+    value, cjk = field
+    if cjk and _cjk_run(value) is None:
+        return FillScan([], "cjk_unindexed")
+    await _prepare_fill(session)
+    statement, params = _fill_title_query(value, series_text or value, cjk, region, *people, max_scan)
+    rows = await _rows(session, statement, params)
+    if len(rows) > max_scan:
+        return FillScan([], "broad")
+    return FillScan([_candidate(r) for r in rows])
+
+
+def _fill_person_query(
+    region: str, author: str | None, narrator: str | None, limit: int,
+) -> tuple[str, dict[str, Any]]:
+    sql = _Sql()
+    if author is not None:
+        driver = (
+            "SELECT ab.book_asin AS asin, ab.book_region AS region FROM authors au "
+            "JOIN author_book ab ON ab.author_id = au.id "
+            f"WHERE au.region = CAST({sql.bind(region)} AS region_enum) AND {_person_condition(sql, 'au.name', author)}"
+        )
+        others = _person_filters(sql, None, narrator)
+    else:
+        driver = (
+            "SELECT bn.book_asin AS asin, bn.book_region AS region FROM narrators nr "
+            "JOIN book_narrator bn ON bn.narrator_name = nr.name "
+            f"WHERE {_person_condition(sql, 'nr.name', narrator)}"
+        )
+        others = []
+    where = [_eligible(sql, "b", region), *others]
+    statement = (
+        f"WITH m AS (SELECT DISTINCT asin, region FROM ({driver}) d) "
+        "SELECT b.asin AS asin, CAST(b.region AS text) AS region, b.title AS title, b.subtitle AS subtitle, "
+        f"{_BOOK_FOLDED} AS folded_title, CAST(NULL AS real) AS ws, CAST(NULL AS real) AS cov, "
+        "sr.series_title, sr.series_position, CAST(NULL AS real) AS series_ws, CAST(NULL AS real) AS series_cov "
+        "FROM m JOIN books b ON b.asin = m.asin AND b.region = m.region "
+        "LEFT JOIN LATERAL (SELECT se.title AS series_title, bs.position AS series_position, "
+        f"{_POSITION_NUMBER} AS number "
+        "FROM book_series bs JOIN series se ON se.asin = bs.series_asin AND se.region = bs.series_region "
+        "WHERE bs.book_asin = b.asin AND bs.book_region = b.region "
+        "ORDER BY se.title, se.asin LIMIT 1) sr ON true "
+        f"WHERE {' AND '.join(where)} "
+        "ORDER BY sr.series_title NULLS LAST, sr.number NULLS LAST, b.release_date DESC NULLS LAST, b.title, b.asin "
+        f"LIMIT {int(limit)}"
+    )
+    return statement, sql.params
+
+
+async def fill_person_candidates(
+    session: AsyncSession,
+    region: str,
+    *,
+    author: str | None = None,
+    narrator: str | None = None,
+    limit: int = FILL_PERSON_LIMIT,
+) -> FillScan:
+    """The unsold books of `region` by exactly this author and, when given,
+    narrator. A name matches when it is the same after case, accents,
+    punctuation and spaces are removed, never when it is merely close.
+
+    Ordered by series name, series position as a number, release date newest
+    first, title and ASIN, so a series stays together and in order, and cut at
+    `limit` (500) in that order.
+
+    The session should be fresh: the first statement run on it is the timeout."""
+    names = [_clean(n) for n in (author, narrator)]
+    if author is None and narrator is None:
+        raise ValueError("an author or a narrator is required")
+    if not _matchable(*names):
+        return FillScan([], "unmatchable")
+    await _prepare_fill(session)
+    statement, params = _fill_person_query(region, *names, limit)
+    return FillScan([_candidate(r) for r in await _rows(session, statement, params)])
+
+
+async def hydrate_fill_books(session: AsyncSession, candidates: list[FillCandidate]) -> list[dict[str, Any]]:
+    """The full records of the fills a page will show, in the order given. The
+    only way a fill leaves this module: the single lookups' own record."""
+    if len(candidates) > FILL_HYDRATE_LIMIT:
+        raise ValueError(f"at most {FILL_HYDRATE_LIMIT} fills are hydrated at once")
+    return await _hydrate_books(session, [(c.asin, c.region) for c in candidates])

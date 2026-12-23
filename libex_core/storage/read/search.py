@@ -551,7 +551,9 @@ class FillCandidate:
 
     `ws`, `cov`, `series_ws` and `series_cov` are the match components (None
     for a person match and for a book with no series); `folded_title` is the
-    folded title and subtitle the components were measured on."""
+    folded title and subtitle the components were measured on. They are
+    pg_trgm's own float4 values, so a ratio of exactly 0.9 arrives as
+    0.8999999762, and a rule compared against a threshold has to expect that."""
 
     asin: str
     region: str

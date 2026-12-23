@@ -168,7 +168,23 @@ def _without_stopwords(value: str) -> str:
     return " ".join(kept) if kept else value
 
 
-def _match(sql: _Sql, value: str, folded: str, raw: tuple[str, ...], cjk: bool) -> tuple[str, str]:
+def _trigram_count(value: str) -> int:
+    """How many trigrams pg_trgm takes from the LIKE pattern '%value%'. Words
+    are runs of letters and digits, padded with two blanks before and one after
+    except at the wildcards. A pattern with none can only be answered by reading
+    the whole index."""
+    words = [(m.start(), m.end()) for m in re.finditer(r"[^\W_]+", value)]
+    total = 0
+    for i, (start, end) in enumerate(words):
+        before = 0 if i == 0 and start == 0 else 2
+        after = 0 if i == len(words) - 1 and end == len(value) else 1
+        total += max(0, (end - start) + before + after - 2)
+    return total
+
+
+def _match(
+    sql: _Sql, value: str, folded: str, raw: tuple[str, ...], cjk: bool, nfkc: bool = True,
+) -> tuple[str, str]:
     """(predicate, score) of `value` against a column. `folded` is the folded
     expression the trigram index covers, `raw` the plain columns for the
     substring form.
@@ -182,11 +198,16 @@ def _match(sql: _Sql, value: str, folded: str, raw: tuple[str, ...], cjk: bool) 
     ideographic one, which has the trigrams of the plain space. Otherwise, or
     when the stored text spells the stretch in half-width or decomposed kana or
     a compatibility ideograph, or mixes both kinds of space, only the first way
-    applies, as before NFKC was added."""
+    applies, as before NFKC was added. So it does when `nfkc` is False, for a
+    server whose encoding is not UTF8, where normalize() raises."""
     if cjk:
         pattern = sql.bind("%" + _like_literal(value) + "%")
-        normalized = [f"normalize({column}, NFKC)" for column in raw]
         arms = [f"{column} ILIKE {pattern} {_ESCAPE}" for column in raw]
+        if not nfkc:
+            length = sql.bind(float(len(value)))
+            matched = ", ".join(f"CASE WHEN {c} ILIKE {pattern} {_ESCAPE} THEN char_length({c}) END" for c in raw)
+            return "(" + " OR ".join(arms) + ")", f"(CAST({length} AS real) / greatest(least({matched}), 1))"
+        normalized = [f"normalize({column}, NFKC)" for column in raw]
         run = _cjk_run(value)
         wide = "%" + _like_literal(value.replace(" ", "\u3000")) + "%"
         if run is not None:
@@ -219,7 +240,7 @@ def _region_condition(sql: _Sql, region: str | None, alias: str) -> str:
 
 def _book_query(
     fields: dict[str, tuple[str, bool]], region: str | None, language: str | None,
-    limit: int, drive: str | None,
+    limit: int, drive: str | None, nfkc: bool = True,
 ) -> tuple[str, dict[str, Any]]:
     """The ranked statement. With `drive` the books are reached from that
     entity's matches; without it, from the books whose title matches."""
@@ -235,7 +256,7 @@ def _book_query(
     else:
         value, cjk = fields[drive]
         tables, column, book_asin, book_region = _DRIVEN[drive]
-        predicate, score = _match(sql, value, f"public.libex_fold({column})", (column,), cjk)
+        predicate, score = _match(sql, value, f"public.libex_fold({column})", (column,), cjk, nfkc)
         pinned = f" AND {book_region} = CAST({sql.bind(region)} AS region_enum)" if region else ""
         source = "m JOIN books b ON b.asin = m.asin AND b.region = m.region"
         cte = (
@@ -247,7 +268,7 @@ def _book_query(
 
     if "title" in fields:
         value, cjk = fields["title"]
-        predicate, score = _match(sql, value, _BOOK_FOLDED, ("b.title", "b.subtitle"), cjk)
+        predicate, score = _match(sql, value, _BOOK_FOLDED, ("b.title", "b.subtitle"), cjk, nfkc)
         where.append(predicate)
         terms.append(f"{score} * {WEIGHTS['title']}")
         weight += WEIGHTS["title"]
@@ -255,7 +276,7 @@ def _book_query(
     for field in lateral_fields:
         value, cjk = fields[field]
         tables, link, column = _LATERAL[field]
-        predicate, score = _match(sql, value, f"public.libex_fold({column})", (column,), cjk)
+        predicate, score = _match(sql, value, f"public.libex_fold({column})", (column,), cjk, nfkc)
         joins.append(
             f"JOIN LATERAL (SELECT max({score}) AS s FROM {tables} WHERE {link} AND {predicate}) "
             f"l_{field} ON l_{field}.s IS NOT NULL"
@@ -300,7 +321,7 @@ def _popular_query(
 
 def _entity_query(
     table: str, alias: str, column: str, value: str, cjk: bool, exact: bool,
-    region: str | None, limit: int, key: str,
+    region: str | None, limit: int, key: str, nfkc: bool = True,
 ) -> tuple[str, dict[str, Any]]:
     """Authors or series ranked by name. `key` is the column returned as k; the
     readers pass asin, the plan tests also pass id."""
@@ -312,7 +333,7 @@ def _entity_query(
         order = f"{alias}.asin, {alias}.region"
         score = "1.0"
     else:
-        predicate, score = _match(sql, value, folded, (f"{alias}.{column}",), cjk)
+        predicate, score = _match(sql, value, folded, (f"{alias}.{column}",), cjk, nfkc)
         where = [predicate]
         order = f"score DESC, {alias}.asin, {alias}.region"
         if not cjk:
@@ -372,6 +393,12 @@ async def _prepare(session: AsyncSession, limit: int) -> None:
     await session.execute(text(f"SET LOCAL pg_trgm.word_similarity_threshold = {WORD_SIMILARITY_THRESHOLD}"))
 
 
+async def _server_is_utf8(session: AsyncSession) -> bool:
+    """normalize() raises on a server whose encoding is not UTF8, so a CJK
+    search asks before it uses it."""
+    return (await session.execute(text("SELECT current_setting('server_encoding')"))).scalar() == "UTF8"
+
+
 def _field(name: str, value: str | None, strip: bool = True) -> tuple[str, bool] | None:
     """(text to match, whether it is matched as a substring), or None when the
     field was not supplied. Stopwords go only where `strip`: an exact match
@@ -379,7 +406,7 @@ def _field(name: str, value: str | None, strip: bool = True) -> tuple[str, bool]
     value = _clean(value)
     if value is None:
         return None
-    cjk = _CJK.search(value) is not None
+    cjk = contains_cjk(value)
     if strip and name in ("title", "series") and not cjk:
         value = _without_stopwords(value)
     return value, cjk
@@ -412,13 +439,14 @@ async def search_books_ranked(
     if not _matchable(*(f[0] for f in fields.values())):
         return []
 
+    nfkc = not any(cjk for _, cjk in fields.values()) or await _server_is_utf8(session)
     drive = next((f for f in _ENTITY_FIELDS if f in fields), None)
     if "title" not in fields:
-        statement, params = _book_query(fields, region, language, limit, drive)
+        statement, params = _book_query(fields, region, language, limit, drive, nfkc)
         rows = await _rows(session, statement, params)
     elif drive is None:
         value, cjk = fields["title"]
-        statement, params = _book_query(fields, region, language, limit, None)
+        statement, params = _book_query(fields, region, language, limit, None, nfkc)
         rows = None
         if not cjk:
             _, estimate = await _explain(session, statement, params)
@@ -431,8 +459,8 @@ async def search_books_ranked(
             rows = await _rows(session, statement, params)
     else:
         shapes = [
-            _book_query(fields, region, language, limit, None),
-            _book_query(fields, region, language, limit, drive),
+            _book_query(fields, region, language, limit, None, nfkc),
+            _book_query(fields, region, language, limit, drive, nfkc),
         ]
         costs = [(await _explain(session, s, p))[0] for s, p in shapes]
         statement, params = shapes[costs.index(min(costs))]
@@ -468,7 +496,8 @@ async def search_authors_ranked(
     value, cjk = _field("name", name) or ("", False)
     if not _matchable(value):
         return []
-    statement, params = _entity_query("authors", "a", "name", value, cjk, exact, region, limit, "asin")
+    nfkc = not cjk or await _server_is_utf8(session)
+    statement, params = _entity_query("authors", "a", "name", value, cjk, exact, region, limit, "asin", nfkc)
     # Best rank first, so the first sighting of an (asin, region) is its best.
     keys = list(dict.fromkeys((r.k, r.region) for r in await _rows(session, statement, params)))
     if not keys:
@@ -500,7 +529,8 @@ async def search_series_ranked(
     value, cjk = _field("series", name, strip=not exact) or ("", False)
     if not _matchable(value):
         return []
-    statement, params = _entity_query("series", "s", "title", value, cjk, exact, region, limit, "asin")
+    nfkc = not cjk or await _server_is_utf8(session)
+    statement, params = _entity_query("series", "s", "title", value, cjk, exact, region, limit, "asin", nfkc)
     keys = [(r.k, r.region) for r in await _rows(session, statement, params)]
     if not keys:
         return []
@@ -566,30 +596,18 @@ _UNSOLD = f"product_state = '{UNSOLD_PRODUCT_STATE}'"
 _FILL_FOLDED = "public.libex_fold(normalize(b.title || ' ' || coalesce(b.subtitle, ''), NFKC))"
 
 
-def _trigram_count(value: str) -> int:
-    """How many trigrams pg_trgm takes from the LIKE pattern '%value%'. Words
-    are runs of letters and digits, padded with two blanks before and one after
-    except at the wildcards. A pattern with none can only be answered by reading
-    the whole index."""
-    words = [(m.start(), m.end()) for m in re.finditer(r"[^\W_]+", value)]
-    total = 0
-    for i, (start, end) in enumerate(words):
-        before = 0 if i == 0 and start == 0 else 2
-        after = 0 if i == len(words) - 1 and end == len(value) else 1
-        total += max(0, (end - start) + before + after - 2)
-    return total
-
-
 @dataclass(frozen=True, slots=True)
 class FillCandidate:
     """One unsold book that may be added to a search, without its record.
 
     `ws` and `cov` are the title match components: None for a person match, and
-    for a CJK title both hold the length score. The series fields are None for a
-    person match, for a CJK title and for a book with no series. `folded_title`
-    is the folded title and subtitle, after NFKC, that the title components were
-    measured on. The components are pg_trgm's own float4 values, so a ratio of
-    exactly 0.9 arrives as 0.8999999762, and a rule compared against a
+    for a CJK title both hold the length score. `series_title` and
+    `series_position` are None for a CJK title and for a book with no series;
+    `series_ws` and `series_cov` are also None for a person match, which reads
+    the first series by name. `folded_title` is the folded title and subtitle,
+    after NFKC, that the title components were measured on. The components are
+    pg_trgm's own float4 values, so a ratio of exactly 0.9 arrives as
+    0.8999999762, and a rule compared against a
     threshold has to expect that."""
 
     asin: str
@@ -610,22 +628,28 @@ class FillScan:
     """What a candidate read found. `skipped` is None for a read that ran, and
     otherwise says why none did: "broad" (the candidates reached the scan
     limit), "cjk_unindexed" (CJK text no trigram index can
-    answer: two characters in one word, say) or "unmatchable" (no letter
-    or digit to match)."""
+    answer: two characters in one word, say), "unmatchable" (no letter or digit
+    to match) or "unsupported_encoding" (a server whose encoding is not UTF8)."""
 
     candidates: list[FillCandidate]
     skipped: str | None = None
 
 
-async def _prepare_fill(session: AsyncSession) -> None:
-    """The first statement is the timeout, so nothing a fill runs is unbounded."""
+async def _prepare_fill(session: AsyncSession) -> bool:
+    """Bounds and settles the session. The first statement is the timeout, so
+    nothing a fill runs is unbounded. Returns whether the server can run it: the
+    fill's index and text use normalize(), which needs a UTF8 server."""
     if dialect_name(session) != "postgresql":
         raise NotImplementedError("the stored fill needs PostgreSQL with the pg_trgm and unaccent extensions")
     await session.execute(text(f"SET LOCAL statement_timeout = {int(FILL_STATEMENT_TIMEOUT_MS)}"))
     await session.execute(text("SET LOCAL transaction_read_only = on"))
-    await session.execute(text("SET LOCAL jit = off"))
-    await session.execute(text(f"SET LOCAL work_mem = '{SEARCH_WORK_MEM}'"))
-    await session.execute(text(f"SET LOCAL pg_trgm.word_similarity_threshold = {WORD_SIMILARITY_THRESHOLD}"))
+    encoding = (await session.execute(text(
+        "SELECT set_config('jit', 'off', true), "
+        f"set_config('work_mem', '{SEARCH_WORK_MEM}', true), "
+        f"set_config('pg_trgm.word_similarity_threshold', '{WORD_SIMILARITY_THRESHOLD}', true), "
+        "current_setting('server_encoding')"
+    ))).one()[3]
+    return encoding == "UTF8"
 
 
 def _eligible(sql: _Sql, alias: str, region: str) -> str:
@@ -758,7 +782,8 @@ async def fill_title_candidates(
     value, cjk = field
     if cjk and _trigram_count(value) == 0:
         return FillScan([], "cjk_unindexed")
-    await _prepare_fill(session)
+    if not await _prepare_fill(session):
+        return FillScan([], "unsupported_encoding")
     statement, params = _fill_title_query(value, series_text or value, cjk, region, *people, max_scan)
     rows = await _rows(session, statement, params)
     if len(rows) > max_scan:
@@ -825,7 +850,8 @@ async def fill_person_candidates(
         raise ValueError("an author or a narrator is required")
     if not _matchable(*names):
         return FillScan([], "unmatchable")
-    await _prepare_fill(session)
+    if not await _prepare_fill(session):
+        return FillScan([], "unsupported_encoding")
     statement, params = _fill_person_query(region, *names, limit)
     return FillScan([_candidate(r) for r in await _rows(session, statement, params)])
 

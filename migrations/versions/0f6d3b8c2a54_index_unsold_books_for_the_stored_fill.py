@@ -7,9 +7,13 @@ Create Date: 2026-12-23
 A partial trigram index over the folded title and subtitle of the books Audible
 still lists but no longer sells (product_state = 'NOT_AVAILABLE_FOR_PURCHASE'),
 which is the only set the stored fill reads. It has the operator class of
-ix_books_fold_title_gin, over the same text after NFKC (normalize is immutable),
-and holds about 4% of the rows, so it costs a fraction of that index. The fill's title query repeats the predicate and the
-expression character for character, or the planner will not use it.
+ix_books_fold_title_gin, over the same text after NFKC (normalize is
+immutable), and holds about 4% of the rows, so it costs a fraction of that
+index. The fill's title query repeats the predicate and the expression
+character for character, or the planner will not use it.
+
+normalize() raises on a server whose encoding is not UTF8, so there the index
+is not built, and the fill skips itself.
 
 Built CONCURRENTLY in an autocommit block, for the reasons c4f7a2e9d1b3 gives:
 the build waits for older transactions instead of holding a lock that blocks
@@ -43,6 +47,9 @@ logger = logging.getLogger('alembic.runtime.migration')
 
 def upgrade() -> None:
     offline = context.is_offline_mode()
+    if not offline and op.get_bind().execute(text("SELECT current_setting('server_encoding')")).scalar() != 'UTF8':
+        logger.warning('%s is not built: the server encoding is not UTF8', NAME)
+        return
     with op.get_context().autocommit_block():
         # Offline there is no database to ask, so the drop is unconditional.
         if offline or op.get_bind().execute(

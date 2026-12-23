@@ -83,3 +83,15 @@ async def test_a_fill_that_has_nothing_to_search_never_reaches_the_backend(sqlit
     # Skipped before the backend check: no statement and no error, on any backend.
     assert (await search.fill_title_candidates(sqlite_session, "us", "...")).skipped == "unmatchable"
     assert (await search.fill_title_candidates(sqlite_session, "us", "魔法")).skipped == "cjk_unindexed"
+
+
+def test_the_narrator_read_is_pinned_to_the_asked_region_in_its_driver():
+    """The books are filtered by region afterwards, so only the statement shows
+    that the narrator's whole catalogue is not read first."""
+    statement, params = search._fill_person_query("us", None, "R. C. Bray", 500)
+    driver = statement[statement.index("FROM narrators nr"):statement.index(") d)")]
+    assert "bn.book_region = CAST(" in driver and "AS region_enum)" in driver
+    assert "us" in params.values()
+    # The author driver is pinned the same way, through its own region column.
+    authored, _ = search._fill_person_query("us", "Eoin Colfer", None, 500)
+    assert "au.region = CAST(" in authored[authored.index("FROM authors au"):authored.index(") d)")]

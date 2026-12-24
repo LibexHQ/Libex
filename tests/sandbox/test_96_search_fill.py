@@ -387,7 +387,9 @@ def sql_rows(sbx, sql):
     return [line.split("\x1f") for line in sbx.psql(sql).split("\n") if line]
 
 
-def build_cases(sbx):
+def build_cases(sbx, absent=None):
+    """The battery. A pick the dump has no row for is left out and named in `absent`; what is required is checked by the caller."""
+    absent = [] if absent is None else absent
     out = []
     for i, text in enumerate(["Atlantis Complex", "The Atlantis Complex", "Artemis Fowl and the Atlantis Complex",
                               "Atlantis Complx", "Artemis Fowl 7", "Artemis Fowl Book 7", "Artemis Fowl #7"]):
@@ -403,28 +405,36 @@ def build_cases(sbx):
     # Numbered siblings: the book itself, and none of the others that differ only in a number.
     for cid, asin, region in (("sib-de", "B0H6H8J1CH", "de"), ("sib-us", "B0H6CQK59W", "us")):
         got = sql_rows(sbx, f"SELECT title FROM books WHERE asin = '{asin}' AND region = '{region}'")
-        assert got, f"{asin} is not in this dump, so the numbered-sibling case has nothing to ask for"
+        if not got:
+            absent.append(f"sibling {asin} {region}")
+            continue
         sibs = sql_rows(sbx, (
             "SELECT b.asin FROM books b WHERE region = '%s' AND product_state = '%s' AND asin <> '%s' "
             "AND regexp_replace(b.title, '[0-9]+', '#', 'g') = regexp_replace((SELECT title FROM books WHERE asin = '%s' "
             "AND region = '%s'), '[0-9]+', '#', 'g')" % (region, UNSOLD, asin, asin, region)))
         out.append(case(cid, region, {"title": got[0][0]}, "sibling", [asin], True, True, forbid=[s[0] for s in sibs]))
     for region in REGIONS:
-        picks = sql_rows(sbx, (
+        picks = [("rand", r) for r in sql_rows(sbx, (
             "SELECT asin || chr(31) || title FROM books WHERE region = '%s' AND product_state = '%s' "
-            "AND char_length(title) BETWEEN 8 AND 60 AND title !~ '[A-Z]{4,}' ORDER BY md5(asin) LIMIT 3" % (region, UNSOLD)))
+            "AND char_length(title) BETWEEN 8 AND 60 AND title !~ '[A-Z]{4,}' ORDER BY md5(asin) LIMIT 3" % (region, UNSOLD)))]
         if region in ("de", "fr", "it", "es", "br"):
-            picks += sql_rows(sbx, (
+            seen = {r[0] for _t, r in picks}
+            picks += [("accent", r) for r in sql_rows(sbx, (
                 "SELECT asin || chr(31) || title FROM books WHERE region = '%s' AND product_state = '%s' "
-                "AND title ~ '[àâäçéèêëîïôöûüñãõßÀÉ]' AND char_length(title) BETWEEN 8 AND 60 ORDER BY md5(asin) LIMIT 2" % (region, UNSOLD)))
-        for i, (asin, title) in enumerate(picks):
-            out.append(case(f"rand-{region}-{i}", region, {"title": title}, "must", [asin]))
+                "AND title ~ '[àâäçéèêëîïôöûüñãõßÀÉ]' AND char_length(title) BETWEEN 8 AND 60 ORDER BY md5(asin) LIMIT 2"
+                % (region, UNSOLD))) if r[0] not in seen]
+        if not picks:
+            absent.append(f"random titles {region}")
+        for i, (tag, (asin, title)) in enumerate(picks):
+            out.append(case(f"{tag}-{region}-{i}", region, {"title": title}, "must", [asin]))
     # jp has no CJK-titled unsold rows, so the CJK cases come from the other five.
     for region in ("uk", "de", "us", "ca", "au"):
         got = sql_rows(sbx, (
             "SELECT asin || chr(31) || title FROM books WHERE region = '%s' AND product_state = '%s' "
             "AND (subtitle IS NULL OR subtitle = '') AND title ~ '^[ぁ-んァ-ヶー一-龥]{10,14}$' ORDER BY md5(asin) LIMIT 1" % (region, UNSOLD)))
-        assert got, f"no CJK-only unsold title in {region}"
+        if not got:
+            absent.append(f"cjk {region}")
+            continue
         asin, title = got[0]
         m = len(title)
         # Shares of the title 0.9, 0.62 and 0.3 sit clear of the 0.75 and 0.5 bars either way the field is measured.
@@ -436,6 +446,8 @@ def build_cases(sbx):
         "SELECT asin || chr(31) || title || chr(31) || region::text FROM books WHERE region = '%s' "
         "AND product_state = '%s' AND (subtitle IS NULL OR subtitle = '') "
         "AND title ~ '^[ぁ-んァ-ヶー一-龥]{5}$' ORDER BY md5(asin) LIMIT 1" % (region, UNSOLD)))]
+    if not short:
+        absent.append("cjk 5-character title")
     if short:  # the 4-character minimum: 3 of 5 is over half the title and still not enough
         asin, title, region = short[0]
         out.append(case("cjk-short-3", region, {"title": title[:3]}, "cjk-out", [asin], True, False, 50, [asin]))
@@ -522,8 +534,24 @@ def evidence():
 
 
 @pytest.fixture(scope="module")
-def cases(sbx):
-    built = build_cases(sbx)
+def cases(sbx, evidence):
+    absent = []
+    built = build_cases(sbx, absent)
+    evidence["regions_without_candidates"] = absent
+    ids = {c["id"] for c in built}
+    assert "af7-us-0" in ids
+    named = {c["expect"][0]: c["region"] for c in built if c["kind"] == "af7"}
+    stored = {r[0] for r in sql_rows(sbx, "SELECT asin FROM books WHERE product_state = '%s' AND asin IN (%s)" % (
+        UNSOLD, ",".join(f"'{a}'" for a in named)))}
+    assert AF7["us"] in stored, "Artemis Fowl 7 is not stored as unsold in us"
+    for asin, region in named.items():
+        if asin not in stored:
+            absent.append(f"stored unsold {asin} {region}")
+    built = [c for c in built if c["kind"] != "af7" or c["expect"][0] in stored]
+    # What the plan requires overall: a CJK case, an accented case, and enough dump titles.
+    assert any(c["kind"] == "cjk-in" for c in built), "no CJK case could be built"
+    assert any(c["id"].startswith("accent-") for c in built), "no accented case could be built"
+    assert len(by_kind(built, "must")) >= 25, "too few dump titles to ask for"
     need = planned_requests(built)
     if need > FILL_BUDGET:
         pytest.exit(f"the fill battery needs up to {need} searches, the budget is {FILL_BUDGET}", returncode=3)

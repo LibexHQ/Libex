@@ -43,7 +43,8 @@ class Settings(BaseSettings):
     cache_ttl: int = 86400         # 24 hours default
 
     # Search stored fill. Env-only: no header or query parameter reads it, so a
-    # caller can never turn it on. Off, search opens no session and runs no SQL.
+    # caller can never turn it on. Off, a search makes no stored-fill read and
+    # serves exactly today's results.
     search_stored_fill_enabled: bool = False
 
     # Audible

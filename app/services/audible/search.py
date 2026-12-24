@@ -3,6 +3,7 @@ Audible search service.
 """
 
 # Standard library
+import asyncio
 import time
 from typing import Any
 
@@ -18,13 +19,20 @@ from libex_core.audible.books import (
 from libex_core.audible.client import as_audible_failure
 from libex_core.audible.search import (
     build_search_params,
+    fetch_search_page,
     fetch_search_products,
     fetch_suggestion_asins,
 )
 from libex_core.exceptions import AudibleAPIException, NotFoundException
 from libex_core.log_safety import safe_asin_for_log
+from libex_core.lookup import _fill
 from libex_core.lookup._store import like_literal
+from libex_core.lookup.search import _normalize_search_products
+from app.core.config import get_settings
 from app.core.logging import get_logger
+
+# Database
+from app.db.session import AsyncSessionFactory
 
 # Services
 from app.services.audible import audible_get
@@ -33,6 +41,17 @@ from app.services.db.persist_queue import persist_books_background
 from app.services.db.reader import search_books_from_db
 
 logger = get_logger()
+
+# How many stored fills one worker runs at once. Each holds at most one pooled
+# connection at a time, so with six workers the fills take at most 24 of the
+# 120 pooled connections (pool_size 10 + max_overflow 10, per worker).
+STORED_FILL_CONCURRENCY = 4
+
+# The whole stored fill, pool wait included, gets this long.
+STORED_FILL_TIMEOUT_SECONDS = 0.5
+
+# Never awaited on: a search that finds it full is served without the fill.
+_fill_slots = asyncio.Semaphore(STORED_FILL_CONCURRENCY)
 
 
 async def search(
@@ -134,6 +153,109 @@ async def search(
         # genuine zero-result search, which is exactly the ambiguity a
         # caller must not be handed.
         raise as_audible_failure(e, "Audible search failed") from e
+
+
+class _FillSessions:
+    """What the fill's reads need of a store, the hosted database: a session of
+    its own for each read, never the request's."""
+
+    def session(self) -> AsyncSession:
+        return AsyncSessionFactory()
+
+
+async def search_with_stored_fill(
+    region: str,
+    session: AsyncSession,
+    title: str | None = None,
+    author: str | None = None,
+    keywords: str | None = None,
+    limit: int = 10,
+    narrator: str | None = None,
+    publisher: str | None = None,
+    products_sort_by: str | None = None,
+    page: int = 0,
+    unpaged_cap: int | None = None,
+) -> list[dict[str, Any]]:
+    """
+    search() with the books Audible still lists but no longer sells set among
+    its results, where the search names them. For the catalog search routes
+    only: search() itself never fills, as the narrator route and the quick
+    search's fallback share it.
+
+    Exactly search() when the setting is off, when the search does not
+    qualify, and when four fills are already running in this worker. The reads
+    run on sessions of their own, so `session` is never touched here. Audible
+    failing is still an outage, never answered from the store, and only
+    Audible's own books are persisted: a stored book is served as it is stored.
+    """
+    if not get_settings().search_stored_fill_enabled:
+        return await search(
+            region, session, title, author, keywords, limit, narrator, publisher, products_sort_by, page)
+    filters = {
+        "title": title, "author": author, "keywords": keywords, "narrator": narrator,
+        "publisher": publisher, "products_sort_by": products_sort_by,
+    }
+    # Outside the try for the same reason as in search().
+    build_search_params(**filters, limit=limit, page=page)
+    query, skip = _fill.fill_query(
+        title=title, author=author, narrator=narrator, keywords=keywords,
+        publisher=publisher, products_sort_by=products_sort_by)
+    if query is None or _fill_slots.locked():
+        skip = skip or "busy"
+        logger.info("Search stored fill skipped", extra={
+            "region": region, "page": page, "limit": limit, "reason": skip})
+        return await search(
+            region, session, title, author, keywords, limit, narrator, publisher, products_sort_by, page)
+
+    async def fetch_page(k: int) -> tuple[list[dict[str, Any]], int | None]:
+        params = build_search_params(**filters, limit=limit, page=k)
+        start = time.monotonic()
+        try:
+            raw_products, total = await fetch_search_page(audible_get, region, params)
+        except NotFoundException:
+            raw_products, total = [], None
+        logger.info("Requested Audible Search", extra={
+            "search_fields": sorted(params),
+            "search_took": round((time.monotonic() - start) * 1000, 2),
+            "region": region,
+            "results": len(filter_products(raw_products)),
+        })
+        return raw_products, total
+
+    read_candidates, hydrate = _fill.stored_reads(_FillSessions(), query, region)  # type: ignore[arg-type]
+    try:
+        # locked() was false a moment ago and nothing has awaited since, so
+        # this takes a place at once and never queues.
+        async with _fill_slots:
+            answered = await _fill.fill_page(
+                query,
+                region=region,
+                page=page,
+                limit=limit,
+                fetch_page=fetch_page,
+                read_candidates=read_candidates,
+                hydrate=hydrate,
+                unpaged_cap=unpaged_cap,
+                timeout=STORED_FILL_TIMEOUT_SECONDS,
+            )
+        products = filter_products([s.record for s in answered.slots if s.kind == _fill.AUDIBLE])
+        aligned = await _normalize_search_products(products, region) if products else []
+    except Exception as e:
+        logger.error("Search failed", extra={"region": region, "error_type": type(e).__name__})
+        raise as_audible_failure(e, "Audible search failed") from e
+
+    live = [b for b in aligned if b is not None]
+    # Only Audible's own books, unsettled as the writer needs them. A fill is
+    # already stored and is never written back or cached.
+    if live:
+        persist_books_background(live, region)
+    settled = iter(settle_flags_list(live))
+    by_product = {id(p): next(settled) for p, b in zip(products, aligned) if b is not None}
+    return [
+        slot.record if slot.kind == _fill.FILL else by_product[id(slot.record)]
+        for slot in answered.slots
+        if slot.kind == _fill.FILL or id(slot.record) in by_product
+    ]
 
 
 async def quick_search(

@@ -64,6 +64,15 @@ async def extras(session):
         _unsold("B0TWIN0001", "Twin Title Book"),
         _unsold("B0TWIN0002", "Twin Title Book"),
         _unsold("B0ACCTITLE", "Café Münchën Œuvre"),
+        # Coverage and word similarity disagree: the long title holds the whole
+        # query (ws 1) but covers little of itself; the short one is the reverse.
+        _unsold("B0ORDLONG0", "Quill Brook Marsh Heron Willow Reed Fenwick Alder"),
+        _unsold("B0ORDSHORT", "Quill Brookx"),
+        # A us book whose author row is a uk one, and one with a title and a
+        # subtitle that both hold the text.
+        _unsold("B0UKAUTH00", "Border Crossing"),
+        _unsold("B0CJKBOTH0", "魔法の鍵", subtitle="魔法の鍵と長い副題がここにある"),
+        _unsold("B0SAMESER0", "Twice Linked"),
         # One author's books, in a series at positions that sort wrongly as text.
         _unsold("B0PA000001", "Zed Alone", release_date=datetime(2018, 1, 1, tzinfo=timezone.utc)),
         _unsold("B0PA000002", "Alpha Alone", release_date=datetime(2023, 1, 1, tzinfo=timezone.utc)),
@@ -72,8 +81,15 @@ async def extras(session):
     ])
     # A book linked to a series of another marketplace: that series is not this region's.
     session.add_all([_unsold("B0LINKUK00", "Unlinked Words Here"), _series("S0UKSERIES", "Distant Cycle Name", region="uk")])
-    session.add(_author(50, "Order Author"))
+    session.add_all([_author(50, "Order Author"), _author(51, "Uk Only Author", region="uk"),
+                     _series("S0TWICE001", "Twice Series", region="us"),
+                     _series("S0TWICE001", "Twice Series", region="uk")])
     await session.flush()
+    await _link(session, "B0UKAUTH00", authors=[51])
+    for series_region, position in (("us", None), ("uk", "1")):
+        await session.execute(insert(book_series).values(
+            book_asin="B0SAMESER0", book_region="us", series_asin="S0TWICE001",
+            series_region=series_region, position=position))
     await session.execute(insert(book_series).values(
         book_asin="B0LINKUK00", book_region="us", series_asin="S0UKSERIES", series_region="uk", position="1"))
     for asin in ("B0PA000001", "B0PA000002", "B0PA000003", "B0PA000004", "B0PA000005", "B0PA000006"):
@@ -572,6 +588,49 @@ async def test_postgres_keeps_its_own_path_and_never_reaches_the_sqlite_one(stoc
     assert len(reached) == 2
 
 
-def test_the_fold_the_fill_uses_is_the_ports_and_the_constants_are_the_planned_ones():
+def test_the_fold_the_fill_uses_is_the_ports_and_the_bounds_are_20000_rows_and_two_seconds():
     assert search.FILL_SQLITE_MAX_ROWS == 20000 and search.FILL_SQLITE_SECONDS == 2.0
     assert fold("Œuvre") == "oeuvre"
+
+
+# ============================================================
+# ORDER, REGIONS AND SCORES THE FIRST CASES LEFT OPEN
+# ============================================================
+
+async def test_coverage_comes_before_word_similarity_in_the_order(stocked):
+    scan = await titles(stocked, "us", "Quill Brook")
+    by = {c.asin: c for c in scan.candidates}
+    long, short = by["B0ORDLONG0"], by["B0ORDSHORT"]
+    assert long.ws > short.ws and short.cov > long.cov
+    assert asins(scan).index("B0ORDSHORT") < asins(scan).index("B0ORDLONG0")
+
+
+async def test_an_author_row_of_another_region_does_not_make_the_book_that_authors(stocked):
+    assert await people(stocked, "us", author="Uk Only Author") == search.FillScan([], None)
+    assert asins(await people(stocked, "uk", author="Uk Only Author")) == []
+
+
+async def test_a_cjk_title_is_scored_on_the_shorter_of_the_fields_that_hold_it(stocked):
+    row = next(c for c in (await titles(stocked, "us", "魔法の鍵")).candidates if c.asin == "B0CJKBOTH0")
+    assert row.ws == row.cov == 1.0
+
+
+async def test_a_series_linked_in_two_regions_with_a_position_in_one_is_scored_once_and_never_raises(stocked):
+    row = next(c for c in (await titles(stocked, "us", "Twice Linked", series="Twice Series")).candidates
+               if c.asin == "B0SAMESER0")
+    assert row.series_title == "Twice Series" and row.series_ws == 1.0
+
+
+def test_a_release_date_with_no_zone_is_taken_as_utc_and_sorts_with_the_zoned_ones():
+    naive = datetime(2020, 1, 1)
+    aware = datetime(2021, 1, 1, tzinfo=timezone.utc)
+    assert _fill_sqlite._newest_first(naive) == _fill_sqlite._newest_first(naive.replace(tzinfo=timezone.utc))
+    assert _fill_sqlite._newest_first(aware) < _fill_sqlite._newest_first(naive) < _fill_sqlite._newest_first(None)
+
+
+async def test_the_fills_on_a_page_are_hydrated_into_full_records_on_sqlite(stocked):
+    scan = await people(stocked, "us", author="Eoin Colfer")
+    records = await read(stocked, lambda s: search.hydrate_fill_books(s, scan.candidates))
+    assert [r["asin"] for r in records] == ["B0COLFER01"]
+    assert records[0]["title"] == "Colfer Novel" and records[0]["region"] == "us"
+    assert await read(stocked, lambda s: search.hydrate_fill_books(s, [])) == []

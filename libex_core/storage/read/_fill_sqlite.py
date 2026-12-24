@@ -11,7 +11,8 @@ more, and scores them here with the port of pg_trgm in `_trigram`:
   for, and the read is skipped as "too_many" rather than scoring a part of it;
 - the scoring runs in a worker thread, so the event loop is never held, and
   checks its deadline every few hundred rows. Running past it skips the read as
-  "timeout".
+  "timeout". In person mode only the name matching and the ordering run in the
+  thread; the reads of the rows run on the loop, as every database read does.
 
 Nothing here builds SQL from caller text, so there is no LIKE to escape: a
 substring is a plain `in`, and a "％" or "＿" that NFKC turns into a "%" or "_"
@@ -200,7 +201,7 @@ def _score_latin(
         grams = frozenset(sequence)
         via_title = trigram.could_reach(query, grams, WORD_SIMILARITY_THRESHOLD)
         ws = trigram.word_similarity_of(query, sequence) if via_title else 0.0
-        series = sorted(series_of.get(asin, ()))
+        series = sorted(series_of.get(asin, ()), key=lambda s: (*s[:3], s[3], s[4] or "", s[5]))
         via_series = any(-s[0] >= WORD_SIMILARITY_THRESHOLD and s[5] == region for s in series)
         if ws < WORD_SIMILARITY_THRESHOLD and not via_series:
             continue

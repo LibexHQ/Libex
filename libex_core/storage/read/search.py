@@ -558,8 +558,9 @@ async def search_series_ranked(
 # records only by `hydrate_fill_books`, which returns the same dict every
 # single lookup does.
 
-# Every statement of a fill gives up after this long and the caller serves its
-# other answer instead.
+# On Postgres every statement of a fill gives up after this long and the caller
+# serves its other answer instead. SQLite has no statement timeout; its scoring
+# has FILL_SQLITE_SECONDS.
 FILL_STATEMENT_TIMEOUT_MS = 300
 
 # A title search whose candidates reach FILL_MAX_SCAN + 1 is too broad to tier:
@@ -786,7 +787,8 @@ async def fill_title_candidates(
     candidates returns none, flagged "broad": a truncated set is never scored.
     On SQLite the region's unsold books are scored here, within `seconds`.
 
-    The session should be fresh: the first statement run on it is the timeout."""
+    On Postgres the session should be fresh: the first statement run on it is
+    the timeout."""
     field = _field("title", title)
     series_text = _clean(series if series is not None else title)
     people = [_clean(p) for p in (author, narrator)]
@@ -863,7 +865,8 @@ async def fill_person_candidates(
     first, title and ASIN, so a series stays together and in order, and cut at
     `limit` (FILL_PERSON_LIMIT by default) in that order.
 
-    The session should be fresh: the first statement run on it is the timeout."""
+    On Postgres the session should be fresh: the first statement run on it is
+    the timeout."""
     names = [_clean(n) for n in (author, narrator)]
     if author is None and narrator is None:
         raise ValueError("an author or a narrator is required")

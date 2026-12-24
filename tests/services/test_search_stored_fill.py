@@ -326,3 +326,75 @@ async def test_a_running_fill_holds_one_of_the_workers_places(on, slots, persist
 
     assert held == [hosted.STORED_FILL_CONCURRENCY - 1]
     assert slots._value == hosted.STORED_FILL_CONCURRENCY
+
+
+@pytest.mark.asyncio
+async def test_the_unpaged_cap_reaches_fill_page_and_defaults_to_none(on, slots, persist):
+    with (
+        patch.object(_fill, "stored_reads", return_value=(None, None)),
+        patch.object(_fill, "fill_page", new=AsyncMock(return_value=_page())) as fill,
+    ):
+        await hosted.search_with_stored_fill("us", MagicMock(), title="Dune", limit=5, unpaged_cap=9)
+        assert fill.call_args.kwargs["unpaged_cap"] == 9
+        await hosted.search_with_stored_fill("us", MagicMock(), title="Dune")
+        assert fill.call_args.kwargs["unpaged_cap"] is None
+
+
+@pytest.mark.asyncio
+async def test_page_limit_and_region_reach_fill_normalize_and_persist(on, slots, persist):
+    answer = _page((_fill.AUDIBLE, {"asin": "B0AUD00001"}))
+    normalize = AsyncMock(side_effect=_normalized)
+    with (
+        patch.object(_fill, "stored_reads", return_value=(None, None)) as reads,
+        patch.object(_fill, "fill_page", new=AsyncMock(return_value=answer)) as fill,
+        patch.object(hosted, "filter_products", side_effect=lambda rows: rows),
+        patch.object(hosted, "_normalize_search_products", new=normalize),
+    ):
+        await hosted.search_with_stored_fill("fr", MagicMock(), title="Dune", limit=7, page=3)
+
+    kwargs = fill.call_args.kwargs
+    assert (kwargs["region"], kwargs["page"], kwargs["limit"]) == ("fr", 3, 7)
+    assert reads.call_args.args[2] == "fr"
+    assert normalize.call_args.args[1] == "fr"
+    assert persist.call_args.args[1] == "fr"
+
+
+@pytest.mark.asyncio
+async def test_a_row_the_real_filter_rejects_is_neither_normalized_nor_persisted(on, slots, persist):
+    kept = {"asin": "B0KEPT0000", "title": "Dune"}
+    rejected = {"asin": "B0DROP0000"}
+    assert hosted.filter_products([kept, rejected]) == [kept]
+    answer = _page((_fill.AUDIBLE, kept), (_fill.AUDIBLE, rejected))
+    normalize = AsyncMock(side_effect=_normalized)
+    with (
+        patch.object(_fill, "stored_reads", return_value=(None, None)),
+        patch.object(_fill, "fill_page", new=AsyncMock(return_value=answer)),
+        patch.object(hosted, "_normalize_search_products", new=normalize),
+    ):
+        out = await hosted.search_with_stored_fill("us", MagicMock(), title="Dune")
+
+    assert [b["asin"] for b in out] == ["B0KEPT0000"]
+    assert normalize.call_args.args[0] == [kept]
+    assert [b["asin"] for b in persist.call_args.args[0]] == ["B0KEPT0000"]
+
+
+@pytest.mark.asyncio
+async def test_a_qualifying_search_with_a_free_place_logs_no_skip(on, slots, persist, caplog):
+    with (
+        patch.object(_fill, "stored_reads", return_value=(None, None)),
+        patch.object(_fill, "fill_page", new=AsyncMock(return_value=_page())),
+        caplog.at_level(logging.INFO),
+    ):
+        await hosted.search_with_stored_fill("us", MagicMock(), title="Dune")
+    assert [r for r in caplog.records if r.getMessage() == "Search stored fill skipped"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_page_beyond_the_first_of_an_unpaged_search_is_the_callers_error(on, slots, factory):
+    with (
+        patch.object(_fill, "fill_page") as fill,
+        pytest.raises(ValueError),
+    ):
+        await hosted.search_with_stored_fill("us", MagicMock(), title="Dune", page=1, unpaged_cap=9)
+    fill.assert_not_called()
+    factory.assert_not_called()

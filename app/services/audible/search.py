@@ -43,11 +43,12 @@ from app.services.db.reader import search_books_from_db
 logger = get_logger()
 
 # How many stored fills one worker runs at once. Each holds at most one pooled
-# connection at a time, so with six workers the fills take at most 24 of the
-# 120 pooled connections (pool_size 10 + max_overflow 10, per worker).
+# connection at a time; the pool is sized in app/db/session.py and the worker
+# count is set by WEB_CONCURRENCY, so weigh this against both.
 STORED_FILL_CONCURRENCY = 4
 
-# The whole stored fill, pool wait included, gets this long.
+# What the fill's own reads and grading get in total, pool wait included. The
+# wait on Audible's pages is not counted.
 STORED_FILL_TIMEOUT_SECONDS = 0.5
 
 # Never awaited on: a search that finds it full is served without the fill.
@@ -197,6 +198,8 @@ async def search_with_stored_fill(
     }
     # Outside the try for the same reason as in search().
     build_search_params(**filters, limit=limit, page=page)
+    if unpaged_cap is not None and page != 0:
+        raise ValueError("a search without pages has only page 0")
     query, skip = _fill.fill_query(
         title=title, author=author, narrator=narrator, keywords=keywords,
         publisher=publisher, products_sort_by=products_sort_by)

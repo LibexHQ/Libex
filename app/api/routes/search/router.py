@@ -58,7 +58,7 @@ async def search_books(
     When I've turned the stored fill on, a search by title, keywords, author or
     narrator can also return books Audible still lists but no longer sells,
     set among Audible's own results. Read productState to tell them apart:
-    isAvailable defaults to true for a book nothing has said otherwise about.
+    isAvailable is true for a stored book nothing has said otherwise about.
     A search Audible answers with nothing can then return 200 with those books
     instead of 404. With it off, the results are Audible's alone.
     """
@@ -117,7 +117,8 @@ async def abs_search(
 
     When I've turned the stored fill on, up to nine matches come back instead
     of five: Audible's, with books it still lists but no longer sells set among
-    them. productState marks those; isAvailable defaults to true, so it can't.
+    them. productState marks those; isAvailable is true for a stored book
+    nothing has said otherwise about, so it can't.
     A search Audible answers with nothing can then return 200 instead of 404.
     """
     try:

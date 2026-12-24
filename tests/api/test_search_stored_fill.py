@@ -137,7 +137,11 @@ async def test_status_through_the_real_entry_point_with_the_setting_either_way(c
 @pytest.mark.parametrize("path", ["/search?title=Dune", "/us/search?title=Dune"])
 async def test_a_fill_that_returns_stored_rows_for_an_empty_audible_answer_is_a_200(client, path):
     with patch(FILL, new_callable=AsyncMock, return_value=[{**MOCK_BOOK, "productState": "Delisted"}]):
-        assert (await client.get(path)).status_code == 200
+        response = await client.get(path)
+    assert response.status_code == 200
+    body = response.json()
+    rows = body if isinstance(body, list) else body["matches"]
+    assert rows[0]["productState"] == "Delisted"
 
 
 @pytest.mark.asyncio

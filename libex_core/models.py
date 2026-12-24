@@ -151,7 +151,7 @@ class AbsBookResponse(BaseModel):
             "Audible's own state string for the product, passed through as "
             "sent, as on a book. A book Audible lists but no longer sells "
             "shows it here, so read this rather than isAvailable, which "
-            "defaults to true for a book nothing has said otherwise about. "
+            "is true for a stored book nothing has said otherwise about. "
             "Match it as an opaque string rather than an enum."
         ),
     )

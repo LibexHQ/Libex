@@ -478,6 +478,8 @@ FULL_BOOK = {
     "isbn": "9780000000002",
     "language": "english",
     "lengthMinutes": 600,
+    "isAvailable": True,
+    "productState": "Delisted",
     "authors": [{"name": "A1"}, {"name": ""}, {"name": "A2"}],
     "narrators": [{"name": "N1"}, {"name": "N2"}],
     "genres": [
@@ -509,6 +511,8 @@ def test_to_abs_book_maps_every_field():
         "tags": ["Epic"],
         "genres": ["Fantasy"],
         "series": [{"series": "Saga", "sequence": "2"}],
+        "isAvailable": True,
+        "productState": "Delisted",
     }
     assert isinstance(book.series[0], AbsSeriesRef)
 
@@ -521,9 +525,10 @@ def test_to_abs_book_empty_book_is_all_none_with_blank_asin():
     book = to_abs_book({})
     assert book.asin == ""
     dumped = book.model_dump()
-    assert {k: v for k, v in dumped.items() if k != "asin"} == {
-        k: None for k in dumped if k != "asin"
+    assert {k: v for k, v in dumped.items() if k not in ("asin", "isAvailable")} == {
+        k: None for k in dumped if k not in ("asin", "isAvailable")
     }
+    assert dumped["isAvailable"] is False
 
 
 def test_to_abs_book_zero_length_is_no_duration():

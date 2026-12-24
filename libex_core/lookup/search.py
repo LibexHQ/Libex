@@ -16,9 +16,10 @@ book by book exactly as the book lookups do.
 
 With a store, search and abs_search can also add the books Audible still lists
 but no longer sells, when the caller asks for it (stored_fill). That is the
-only way a catalog search gains books Audible did not return, and only search
-and abs_search do it: the narrator search and the quick search never read the
-store for a catalog result.
+only way a catalog search gains stored books beside Audible's own rows, and
+only search and abs_search take it. The narrator search never adds them, and
+the quick search's stored stand-in above replaces a leg Audible could not
+answer rather than adding to its rows.
 
 What a caller typed is sent to Audible as given and never inspected, logged or
 repeated in an exception message. Nothing here reads the environment.

@@ -407,7 +407,8 @@ async def test_a_plan_that_needs_a_third_request_degrades_to_the_plain_page(monk
     assert got == plain(audible, 2, 10)
     assert len(fake.requests) <= 3
     assert [r for r in fake.requests if r == (2, 10)]
-    assert records(caplog, "Search stored fill needed more Audible requests than it may make")
+    exceeded = records(caplog, "Search stored fill needed more Audible requests than it may make")
+    assert [r.levelno for r in exceeded] == [logging.ERROR]
     skipped = records(caplog, "Search stored fill skipped")[0]
     assert skipped.reason == "requests"
 

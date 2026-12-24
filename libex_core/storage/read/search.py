@@ -1,7 +1,8 @@
 """
 Ranked search over the stored catalog: books, authors and series.
 
-Postgres only. The matching reads the folded expression indexes the search
+Postgres only, except the stored fill at the end, which also reads a SQLite
+store. The matching reads the folded expression indexes the search
 migrations build (public.libex_fold: lowercased, accents removed) and pg_trgm's
 word similarity, so every function and operator here is spelled with its schema
 and nothing depends on search_path. Input is always a bound value, never part of
@@ -578,6 +579,13 @@ FILL_PERSON_LIMIT = 500
 # sent to the driver stays that small.
 FILL_HYDRATE_LIMIT = MAX_LIMIT
 
+# SQLite has no trigram operators, so a fill scores the region's unsold books
+# itself. It reads at most this many and skips ("too_many") when there are more,
+# and gives up ("timeout") after this many seconds, the scoring done off the
+# event loop.
+FILL_SQLITE_MAX_ROWS = 20000
+FILL_SQLITE_SECONDS = 2.0
+
 # A series position that is a number, for ordering as one. Anything else sorts
 # last and keeps its stored text.
 _POSITION_NUMBER = (
@@ -608,7 +616,7 @@ class FillCandidate:
     after NFKC, that the title components were measured on. The components are
     pg_trgm's own float4 values, so a ratio of exactly 0.9 arrives as
     0.8999999762, and a rule compared against a
-    threshold has to expect that."""
+    threshold has to expect that. The length score of a CJK title is a double."""
 
     asin: str
     region: str
@@ -629,7 +637,10 @@ class FillScan:
     otherwise says why none did: "broad" (the candidates reached the scan
     limit), "cjk_unindexed" (CJK text no trigram index can
     answer: two characters in one word, say), "unmatchable" (no letter or digit
-    to match) or "unsupported_encoding" (a server whose encoding is not UTF8)."""
+    to match) or "unsupported_encoding" (a server whose encoding is not UTF8).
+    A SQLite store has no index to miss and answers CJK text of any length; it
+    adds "too_many" (more unsold books in the region than it will score) and
+    "timeout" (scoring ran past its deadline)."""
 
     candidates: list[FillCandidate]
     skipped: str | None = None
@@ -761,6 +772,7 @@ async def fill_title_candidates(
     author: str | None = None,
     narrator: str | None = None,
     max_scan: int = FILL_MAX_SCAN,
+    seconds: float = FILL_SQLITE_SECONDS,
 ) -> FillScan:
     """The unsold books of `region` whose title and subtitle, or whose series
     name, clear the match bar for the text, each with its match components. A
@@ -772,6 +784,7 @@ async def fill_title_candidates(
     measured. Candidates are ordered by coverage, then word similarity, then
     ASIN, so the order is the same on every request. Reaching `max_scan + 1`
     candidates returns none, flagged "broad": a truncated set is never scored.
+    On SQLite the region's unsold books are scored here, within `seconds`.
 
     The session should be fresh: the first statement run on it is the timeout."""
     field = _field("title", title)
@@ -780,6 +793,11 @@ async def fill_title_candidates(
     if field is None or not _matchable(field[0], series_text, *people):
         return FillScan([], "unmatchable")
     value, cjk = field
+    if dialect_name(session) == "sqlite":
+        from libex_core.storage.read import _fill_sqlite
+
+        return await _fill_sqlite.title_candidates(
+            session, region, value, cjk, series_text or value, *people, max_scan, FILL_SQLITE_MAX_ROWS, seconds)
     if cjk and _trigram_count(value) == 0:
         return FillScan([], "cjk_unindexed")
     if not await _prepare_fill(session):
@@ -835,6 +853,7 @@ async def fill_person_candidates(
     author: str | None = None,
     narrator: str | None = None,
     limit: int = FILL_PERSON_LIMIT,
+    seconds: float = FILL_SQLITE_SECONDS,
 ) -> FillScan:
     """The unsold books of `region` by exactly this author and, when given,
     narrator. A name matches when it is the same after case, accents,
@@ -850,6 +869,11 @@ async def fill_person_candidates(
         raise ValueError("an author or a narrator is required")
     if not _matchable(*names):
         return FillScan([], "unmatchable")
+    if dialect_name(session) == "sqlite":
+        from libex_core.storage.read import _fill_sqlite
+
+        return await _fill_sqlite.person_candidates(
+            session, region, *names, limit, FILL_SQLITE_MAX_ROWS, seconds)
     if not await _prepare_fill(session):
         return FillScan([], "unsupported_encoding")
     statement, params = _fill_person_query(region, *names, limit)

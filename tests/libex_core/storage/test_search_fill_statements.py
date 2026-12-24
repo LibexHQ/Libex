@@ -1,8 +1,8 @@
 """
 The stored fill's statements without a database: the bounds are the measured
 constants, every literal in the SQL text is a constant or an int, no caller
-text is ever part of it, and the readers refuse a backend that is not Postgres
-before running anything.
+text is ever part of it, and the readers refuse a backend that is neither
+Postgres nor SQLite before running anything.
 """
 
 # Third party
@@ -74,14 +74,28 @@ def test_a_regex_in_the_sql_never_holds_input():
     lambda s: search.fill_title_candidates(s, "us", "Atlantis"),
     lambda s: search.fill_person_candidates(s, "us", author="Eoin Colfer"),
 ])
-async def test_a_backend_that_is_not_postgres_is_refused_before_any_statement(sqlite_session, call):
+async def test_a_backend_that_is_neither_postgres_nor_sqlite_is_refused_before_any_statement(
+    sqlite_session, call, monkeypatch,
+):
+    monkeypatch.setattr(search, "dialect_name", lambda session: "mysql")
+    statements = []
+    original = sqlite_session.execute
+
+    async def record(statement, *args, **kwargs):
+        statements.append(statement)
+        return await original(statement, *args, **kwargs)
+
+    sqlite_session.execute = record
     with pytest.raises(NotImplementedError):
         await call(sqlite_session)
+    assert statements == []
 
 
-async def test_a_fill_that_has_nothing_to_search_never_reaches_the_backend(sqlite_session):
+async def test_a_fill_that_has_nothing_to_search_never_reaches_the_backend(sqlite_session, monkeypatch):
     # Skipped before the backend check: no statement and no error, on any backend.
     assert (await search.fill_title_candidates(sqlite_session, "us", "...")).skipped == "unmatchable"
+    # Two CJK characters are skipped on Postgres, which has no index for them.
+    monkeypatch.setattr(search, "dialect_name", lambda session: "postgresql")
     assert (await search.fill_title_candidates(sqlite_session, "us", "魔法")).skipped == "cjk_unindexed"
 
 

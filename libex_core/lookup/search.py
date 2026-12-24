@@ -14,6 +14,11 @@ store; the one place the store stands in is the quick search's compound
 "Author - Title" leg, and the hydration of suggested ASINs, which falls back
 book by book exactly as the book lookups do.
 
+With a store, search and abs_search can also add the books Audible still lists
+but no longer sells, when the caller asks for it (stored_fill). That is the
+one place the store is read on a search, and only by those two: the narrator
+search and the quick search never read it for a catalog result.
+
 What a caller typed is sent to Audible as given and never inspected, logged or
 repeated in an exception message. Nothing here reads the environment.
 """
@@ -32,6 +37,7 @@ from libex_core.audible.client import (
 )
 from libex_core.audible.search import (
     build_search_params,
+    fetch_search_page,
     fetch_search_products,
     fetch_suggestion_asins,
 )
@@ -42,7 +48,7 @@ from libex_core.exceptions import (
     RegionException,
 )
 from libex_core.log_safety import safe_asin_for_log
-from libex_core.lookup import _store
+from libex_core.lookup import _fill, _store
 from libex_core.lookup.books import hydrate_books
 from libex_core.models import AbsSearchResponse, BookResponse, to_abs_book
 
@@ -61,6 +67,14 @@ MAX_SEARCH_PAGE = 9
 
 # The number of results the Audiobookshelf-shaped search asks for.
 ABS_SEARCH_LIMIT = 5
+
+# With stored_fill the Audiobookshelf-shaped search also returns the stored books
+# placed among those results, so it can return more than it asks for. Never
+# more than this: Audiobookshelf's own match list is for choosing from.
+ABS_MAX_MATCHES = 9
+
+# The whole stored fill, a local store's own bound on its reads included.
+STORED_FILL_TIMEOUT = _fill.FILL_TIMEOUT_SECONDS + 2.0
 
 _NOT_FOUND_MESSAGE = "No books found"
 
@@ -133,27 +147,7 @@ async def _search_books(
 
         # The search call already asked for full product metadata, so the
         # results are normalized directly and nothing is re-fetched.
-        # A result that raises on normalization (it does so on purpose, so a
-        # bad answer never overwrites stored data) is left out and logged;
-        # the rest of the page is served. When every result raises, nothing
-        # was answered, which is an outage.
-        outcomes = await normalize_products_each(products, region)
-        normalized = [o for o in outcomes if not isinstance(o, Exception)]
-        errors = [o for o in outcomes if isinstance(o, Exception)]
-        if errors:
-            logger.warning("Search results could not be normalized", extra={
-                "region": region,
-                "skipped": len(errors),
-                "skipped_asins": ",".join(
-                    safe_asin_for_log(p.get("asin"))
-                    for p, o in zip(products, outcomes)
-                    if isinstance(o, Exception)
-                ),
-                "results": len(outcomes),
-                "error_type": type(errors[0]).__name__,
-            })
-            if not normalized:
-                raise errors[0]
+        normalized = [b for b in await _normalize_search_products(products, region) if b is not None]
 
     except NotFoundException:
         return []
@@ -166,11 +160,126 @@ async def _search_books(
         # be indistinguishable from a genuine zero-result search.
         raise as_audible_failure(e, "Audible search failed") from e
 
+    return await _write_and_serve(store, normalized, region)
+
+
+async def _normalize_search_products(
+    products: list[dict[str, Any]], region: str
+) -> list[dict[str, Any] | None]:
+    """
+    The products normalized, lined up with `products` by index: None where one
+    raised. A result that raises on normalization (it does so on purpose, so a
+    bad answer never overwrites stored data) is left out and logged; the rest
+    of the page is served. When every result raises, nothing was answered,
+    which is an outage, and the first error is raised.
+    """
+    outcomes = await normalize_products_each(products, region)
+    errors = [o for o in outcomes if isinstance(o, Exception)]
+    if errors:
+        logger.warning("Search results could not be normalized", extra={
+            "region": region,
+            "skipped": len(errors),
+            "skipped_asins": ",".join(
+                safe_asin_for_log(p.get("asin"))
+                for p, o in zip(products, outcomes)
+                if isinstance(o, Exception)
+            ),
+            "results": len(outcomes),
+            "error_type": type(errors[0]).__name__,
+        })
+        if len(errors) == len(outcomes):
+            raise errors[0]
+    return [None if isinstance(o, Exception) else o for o in outcomes]
+
+
+async def _write_and_serve(
+    store: "LocalStore | None", normalized: list[dict[str, Any]], region: str
+) -> list[dict[str, Any]]:
+    """The normalized books settled, with a store written first and each served
+    as the store then holds it. One book out for each book in."""
     if store is None:
         return settle_flags_list(normalized)
     # Written unsettled, as the writer needs the tri-state flags.
     written, _ = await _store.persist_books(store, normalized, region)
     return await _store.serve_merged(store, normalized, written, region)
+
+
+async def _search_books_filled(
+    get: AudibleGet,
+    region: str,
+    query: "_fill.FillQuery",
+    store: "LocalStore",
+    filters: dict[str, Any],
+    *,
+    limit: int,
+    page: int,
+    unpaged_cap: int | None = None,
+) -> list[dict[str, Any]]:
+    """
+    The catalog search with the stored fill: Audible's books with the stored
+    books that are no longer sold set among them, where the search names them.
+    Called only by search and abs_search, for a search the fill applies to.
+
+    Validated and answered as _search_books is. A page may need two of
+    Audible's pages, and Audible failing on either is an outage; a store that
+    cannot answer gives the page Audible alone gives. Only Audible's own books
+    are written to the store, and the stored ones are served as they are.
+    """
+    region = validate_region(region)
+    if page > MAX_SEARCH_PAGE:
+        raise ValueError(f"page must be at most {MAX_SEARCH_PAGE}")
+    await _store.check(store)
+    build_search_params(**filters, limit=limit, page=page)
+
+    async def fetch_page(k: int) -> tuple[list[dict[str, Any]], int | None]:
+        params = build_search_params(**filters, limit=limit, page=k)
+        start = time.monotonic()
+        try:
+            raw_products, total = await fetch_search_page(get, region, params)
+        except NotFoundException:
+            raw_products, total = [], None
+        logger.info("Requested Audible Search", extra={
+            "search_fields": sorted(params),
+            "search_took": round((time.monotonic() - start) * 1000, 2),
+            "region": region,
+            "results": len(filter_products(raw_products)),
+        })
+        return raw_products, total
+
+    read_candidates, hydrate = _fill.stored_reads(store, query, region)
+    try:
+        answered = await _fill.fill_page(
+            query,
+            region=region,
+            page=page,
+            limit=limit,
+            fetch_page=fetch_page,
+            read_candidates=read_candidates,
+            hydrate=hydrate,
+            unpaged_cap=unpaged_cap,
+            timeout=STORED_FILL_TIMEOUT,
+        )
+        products = filter_products([s.record for s in answered.slots if s.kind == _fill.AUDIBLE])
+        aligned = await _normalize_search_products(products, region) if products else []
+    except _fill.FillPlanError:
+        raise
+    except Exception as e:
+        logger.error("Search failed", extra={
+            "region": region,
+            "error_type": type(e).__name__,
+        })
+        raise as_audible_failure(e, "Audible search failed") from e
+
+    live = [b for b in aligned if b is not None]
+    served = iter(await _write_and_serve(store, live, region))
+    by_product = {id(p): next(served) for p, b in zip(products, aligned) if b is not None}
+    books = []
+    for slot in answered.slots:
+        if slot.kind == _fill.FILL:
+            books.append(slot.record)
+        elif id(slot.record) in by_product:
+            books.append(by_product[id(slot.record)])
+    return books
 
 
 async def _quick_search_books(
@@ -253,6 +362,33 @@ async def _quick_search_books(
         raise as_audible_failure(e, "Audible quick search failed") from e
 
 
+async def _search_with_fill(
+    get: AudibleGet,
+    region: str,
+    filters: dict[str, Any],
+    stored_fill: bool,
+    store: "LocalStore | None",
+    *,
+    limit: int,
+    page: int,
+    unpaged_cap: int | None = None,
+) -> list[dict[str, Any]]:
+    """The catalog search of search and abs_search: with the stored fill when
+    it was asked for, a store was given and the search is one the fill applies
+    to, and otherwise exactly the plain search. `filters` holds the search
+    fields; those it leaves out are not given."""
+    if stored_fill and store is not None:
+        query, reason = _fill.fill_query(**filters)
+        if query is not None:
+            return await _search_books_filled(
+                get, region, query, store, filters, limit=limit, page=page, unpaged_cap=unpaged_cap
+            )
+        logger.info("Search stored fill skipped", extra={
+            "reason": reason, "region": region, "page": page, "limit": limit,
+        })
+    return await _search_books(get, region, limit=limit, page=page, store=store, **filters)
+
+
 def _abs_region(region: str) -> str:
     """The Audiobookshelf-shaped routes answer an unknown region as an invalid
     request rather than as a region error."""
@@ -285,6 +421,7 @@ async def search(
     *,
     region: str = "us",
     store: "LocalStore | None" = None,
+    stored_fill: bool = False,
 ) -> list[BookResponse]:
     """
     Searches the Audible catalog.
@@ -292,24 +429,38 @@ async def search(
     With a store the results are written through and served as the store holds
     them; a search Audible cannot answer is an outage, not a stored answer.
 
+    With a store and stored_fill, the books Audible still lists but no longer
+    sells, which its search leaves out, are added where the search names them.
+    A stored book is marked by its product_state, NOT_AVAILABLE_FOR_PURCHASE,
+    and is only ever added when it is stored for this region, matches the title
+    (or keywords, or exactly the author or narrator when that is all that was
+    given) and the search is ranked by relevance with no publisher. Audible
+    keeps the first row and at least every other row, so a page is Audible's
+    rows with stored ones among them, and the rows that move off page 9 can be
+    reached with a larger limit. A misspelling is not matched, and a search
+    that is too broad or too long gets nothing added. Results stay the same
+    from request to request while Audible's answers and the store do; a walk
+    through the pages can, like Audible's own, show a book twice or miss one
+    when Audible's answer changes between two requests. A search Audible
+    finds nothing for can answer with the stored books alone. Anything the
+    store cannot answer in time leaves the page as Audible gives it.
+
     query stands in for title when no title is given. Empty strings count as
     not given, and no filter at all is allowed; what Audible makes of that is
     Audible's answer. limit is 1..50 and page is 0..9, otherwise ValueError.
     Raises NotFoundException when nothing matched, AudibleAPIException when
     Audible could not be reached, and RegionException for an unknown region.
     """
-    books = await _search_books(
-        get,
-        region,
-        title=title or query,
-        author=author,
-        keywords=keywords,
-        narrator=narrator,
-        publisher=publisher,
-        products_sort_by=products_sort_by,
-        limit=limit,
-        page=page,
-        store=store,
+    filters = {
+        "title": title or query,
+        "author": author,
+        "keywords": keywords,
+        "narrator": narrator,
+        "publisher": publisher,
+        "products_sort_by": products_sort_by,
+    }
+    books = await _search_with_fill(
+        get, region, filters, stored_fill, store, limit=limit, page=page
     )
     _require_matches(books)
     return [BookResponse(**b) for b in books]
@@ -347,18 +498,26 @@ async def abs_search(
     *,
     region: str = "us",
     store: "LocalStore | None" = None,
+    stored_fill: bool = False,
 ) -> AbsSearchResponse:
     """
     The catalog search in the Audiobookshelf custom-metadata-provider shape:
-    {"matches": [...]}, five results at most. query stands in for title.
+    {"matches": [...]}. query stands in for title.
+
+    It asks Audible for five results and returns them. With stored_fill and a
+    store, the stored books that adds (see search) are placed among those five
+    and the answer can hold up to nine matches. Audible's first result is still
+    first whenever Audible has any, so an Audiobookshelf quick match applies the
+    same book as without the fill.
 
     An unknown region is NotFoundException (code invalid_request) here, as on
     the hosted route, rather than RegionException. Otherwise as search.
     """
     region = _abs_region(region)
-    books = await _search_books(
-        get, region, title=title or query, author=author, keywords=keywords,
-        limit=ABS_SEARCH_LIMIT, store=store,
+    filters = {"title": title or query, "author": author, "keywords": keywords}
+    books = await _search_with_fill(
+        get, region, filters, stored_fill, store,
+        limit=ABS_SEARCH_LIMIT, page=0, unpaged_cap=ABS_MAX_MATCHES,
     )
     _require_matches(books)
     return AbsSearchResponse(matches=[to_abs_book(b) for b in books])

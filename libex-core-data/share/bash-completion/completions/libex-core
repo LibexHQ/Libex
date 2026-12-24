@@ -128,7 +128,7 @@ _libex_core() {
         search)
             case "${COMP_WORDS[COMP_CWORD - 1]}" in
                 --region) candidates=(us uk ca au de fr it es jp in br) ;;
-                *) candidates=(-h --help --title --author --narrator --publisher --keywords --query --sort-by --limit --page --region) ;;
+                *) candidates=(-h --help --title --author --narrator --publisher --keywords --query --sort-by --stored-fill --limit --page --region) ;;
             esac
             ;;
         quick-search)
@@ -145,7 +145,7 @@ _libex_core() {
                     search)
                         case "${COMP_WORDS[COMP_CWORD - 1]}" in
                             --region) candidates=(us uk ca au de fr it es jp in br) ;;
-                            *) candidates=(-h --help --title --query --author --keywords --region) ;;
+                            *) candidates=(-h --help --title --query --author --keywords --stored-fill --region) ;;
                         esac
                         ;;
                     quick-search)

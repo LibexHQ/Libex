@@ -5,7 +5,7 @@ custom-metadata-provider shape.
 
 import argparse
 
-from libex_core.cli._args import add_command, add_group, add_region_option
+from libex_core.cli._args import add_command, add_group, add_region_option, add_stored_fill_option
 
 
 def register(subparsers: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
@@ -14,14 +14,15 @@ def register(subparsers: "argparse._SubParsersAction[argparse.ArgumentParser]") 
         "abs",
         "search in the Audiobookshelf provider shape",
         "Searches that print their matches in the Audiobookshelf "
-        "custom-metadata-provider shape, at most five.",
+        "custom-metadata-provider shape.",
     )
 
     search = add_command(
         abs_group,
         "search",
         "search the catalog",
-        "Print up to five matches as JSON. --query stands in for --title.",
+        "Print the matches as JSON, five at most, or up to nine with --stored-fill. "
+        "--query stands in for --title.",
     )
     for field, text in (
         ("title", "words in the title"),
@@ -30,6 +31,7 @@ def register(subparsers: "argparse._SubParsersAction[argparse.ArgumentParser]") 
         ("keywords", "keywords to match anywhere"),
     ):
         search.add_argument(f"--{field}", help=text)
+    add_stored_fill_option(search)
     add_region_option(search)
     search.set_defaults(handler=run_search)
 
@@ -63,6 +65,7 @@ def run_search(args: argparse.Namespace) -> int:
             keywords=args.keywords,
             region=args.region,
             store=store,
+            stored_fill=args.stored_fill,
         )
     )
 

@@ -12,7 +12,8 @@
 #           0600 file), restored before the API starts so the new migrations
 #           run on real data and are timed. After the tests pass, rehearses the
 #           rollback: stamp back to PROD_HEAD, run the production image on the
-#           same volume, upgrade again. The dump is deleted on exit.
+#           same volume, upgrade again. The dump itself is only ever read,
+#           never moved or deleted: it may be the only copy.
 # --smoke   pre-flight, build, start, /health, teardown. No tests, no Audible.
 #
 # What pytest gets, and nothing more: LIBEX_SANDBOX_URL, _PROJECT, _COMPOSE
@@ -34,7 +35,7 @@ say() { printf 'sandbox: %s\n' "$*"; }
 # Tokens live in shell variables in this process; a trace would print them.
 [[ $- == *x* ]] && die "refusing to run with xtrace on"
 
-PROD_HEAD=3c8e5a1f7d94      # main's alembic head, what a production dump is at
+PROD_HEAD=c5e8a2d94f16      # main's alembic head, what a production dump is at
 AUDIBLE_BUDGET=120
 read -r -a HEAVY <<< "${LIBEX_SANDBOX_WRAP:-}"
 PROXIES='"", "http://127.0.0.1:9", "http://192.0.2.1:8888"'
@@ -46,7 +47,7 @@ compose_file="$here/compose.yml"
 mode=${1:-}
 [[ $mode == empty || $mode == snapshot ]] || die "usage: run.sh empty|snapshot [options]"
 shift
-log_level=INFO smoke=0 dump="" dump_sha="" rollback_image="" own_dump=""
+log_level=INFO smoke=0 dump="" dump_sha="" rollback_image=""
 while (($#)); do
     case $1 in
         --log-level) log_level=${2:?}; shift 2 ;;
@@ -100,9 +101,6 @@ cleanup() {
     ((rollback_pulled)) && "${D[@]}" image rm "$rollback_image" >/dev/null 2>&1
     ((image_built)) && "${D[@]}" image rm "$image" >/dev/null 2>&1
     rm -rf "$tmp"
-    # Only a dump that passed every check below is ours to delete; until then
-    # --dump is whatever path was typed, and could be the master copy.
-    [[ -n $own_dump ]] && rm -f "$own_dump"
     local kind left
     for kind in container volume network; do
         if [[ $kind == container ]]; then
@@ -211,12 +209,14 @@ env = api["environment"]
 # names themselves are pinned: nothing can arrive that compose.yml does not list.
 if set(env) != {"DATABASE_URL", "CACHE_ENABLED", "CACHE_TTL", "DEFAULT_REGION",
                 "WEB_CONCURRENCY", "LOG_RETENTION_DAYS", "LOG_LEVEL", "AXIOM_TOKEN",
-                "SEED_SECRET", "INGEST_SECRET", "AUDIBLE_PROXY_URL"}: fail("api env names differ from compose.yml")
+                "SEED_SECRET", "INGEST_SECRET", "AUDIBLE_PROXY_URL",
+                "SEARCH_STORED_FILL_ENABLED"}: fail("api env names differ from compose.yml")
 if set(s["db"].get("environment") or {}) != {"POSTGRES_DB", "POSTGRES_USER",
                                              "POSTGRES_PASSWORD"}: fail("db env names")
 if env.get("AXIOM_TOKEN") != "": fail("AXIOM_TOKEN is not empty")
 if env.get("AUDIBLE_PROXY_URL") not in proxies: fail("proxy not in the allowed set")
 if env.get("WEB_CONCURRENCY") != "6": fail("WEB_CONCURRENCY")
+if env.get("SEARCH_STORED_FILL_ENABLED") not in ("true", "false"): fail("SEARCH_STORED_FILL_ENABLED")
 ports = api.get("ports") or []
 if len(ports) != 1: fail("api ports")
 print(ports[0]["published"])' "$want" "$PROXIES"
@@ -261,7 +261,6 @@ if [[ $mode == snapshot ]]; then
         || die "~/libex-sandbox must be 0700 and the dump 0600"
     dump=$real
     [[ $(sha256sum "$dump" | cut -d' ' -f1) == "$dump_sha" ]] || die "dump sha256 mismatch"
-    own_dump=$dump
     say "dump $dump sha256 $dump_sha"
 
     "${DC[@]}" up -d --wait db
@@ -273,10 +272,13 @@ if [[ $mode == snapshot ]]; then
     "${DC[@]}" exec -T db pg_restore --list /tmp/libex.dump >"$tmp/dump.list"
     # Object types the migrations create, and nothing else: a function,
     # trigger, extension or server in a dump would run inside the sandbox.
+    # The two extensions and libex_fold are the migrations' own, named exactly.
     python3 -I -c '
 import re, sys
 allowed = re.compile(r"(SCHEMA|TYPE|TABLE|TABLE DATA|SEQUENCE|SEQUENCE OWNED BY|SEQUENCE SET"
                      r"|DEFAULT|CONSTRAINT|FK CONSTRAINT|INDEX|COMMENT - SCHEMA|ACL - SCHEMA) ")
+known = re.compile(r"EXTENSION - (pg_trgm|unaccent)|COMMENT - EXTENSION (pg_trgm|unaccent)"
+                   r"|FUNCTION public libex_fold\(text\) libex")
 bad = {}
 for line in open(sys.argv[1]):
     if not line.strip() or line.startswith(";"):
@@ -287,6 +289,8 @@ for line in open(sys.argv[1]):
         bad["unparseable line"] = bad.get("unparseable line", 0) + 1
         continue
     rest = m.group(1)
+    if known.fullmatch(rest.strip()):
+        continue
     if not allowed.match(rest) or re.match(r"(DEFAULT ACL|TABLE ATTACH) ", rest):
         kind = " ".join(rest.split()[:2])
         bad[kind] = bad.get(kind, 0) + 1
@@ -414,8 +418,8 @@ if [[ $mode == snapshot ]]; then
     printf '%s\n' "LIBEX_SANDBOX_IMAGE=$rollback_image" >"$tmp/rollback.env"
     check_config "$rollback_image" --env-file "$tmp/rollback.env" >/dev/null
 
-    # Stamp, not downgrade: both new revisions are IF NOT EXISTS and the old
-    # ORM ignores the extra column, so nothing is lost.
+    # Stamp, not downgrade: the new revisions are IF NOT EXISTS and the old
+    # ORM ignores what they add, so nothing is lost.
     "${DC[@]}" stop -t 30 api
     "${DC[@]}" run --rm --no-deps -T api alembic stamp "$PROD_HEAD"
     "${DC[@]}" --env-file "$tmp/rollback.env" up -d --wait --wait-timeout 300 api

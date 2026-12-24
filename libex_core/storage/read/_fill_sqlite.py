@@ -305,7 +305,7 @@ async def _book_rows(session: AsyncSession, region: str, asins: list[str], deadl
 async def _first_series(
     session: AsyncSession, region: str, asins: list[str], deadline: float,
 ) -> dict[str, tuple[str, str, str | None]]:
-    """For each book its first series by name then ASIN: (asin, title, position)."""
+    """For each book its first series by name then ASIN: (series_asin, series_title, position)."""
     first: dict[str, tuple[str, str, str | None]] = {}
     for start in range(0, len(asins), _CHUNK):
         _check(deadline)

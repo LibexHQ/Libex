@@ -73,6 +73,11 @@ async def extras(session):
         _unsold("B0UKAUTH00", "Border Crossing"),
         _unsold("B0CJKBOTH0", "魔法の鍵", subtitle="魔法の鍵と長い副題がここにある"),
         _unsold("B0SAMESER0", "Twice Linked"),
+        # Title and subtitle both hold the text and the subtitle is the shorter.
+        _unsold("B0CJKSUB00", "魔法の鍵の長い物語がここにある", subtitle="魔法の鍵と短い"),
+        # Books in two series, the read order being the wrong one for the tie-break.
+        _unsold("B0TWOSER00", "Two Series Book"), _unsold("B0TWOEXTRA", "Extras Only Book"),
+        _unsold("B0TIEBOOK0", "Tie Break Volume"),
         # One author's books, in a series at positions that sort wrongly as text.
         _unsold("B0PA000001", "Zed Alone", release_date=datetime(2018, 1, 1, tzinfo=timezone.utc)),
         _unsold("B0PA000002", "Alpha Alone", release_date=datetime(2023, 1, 1, tzinfo=timezone.utc)),
@@ -81,11 +86,16 @@ async def extras(session):
     ])
     # A book linked to a series of another marketplace: that series is not this region's.
     session.add_all([_unsold("B0LINKUK00", "Unlinked Words Here"), _series("S0UKSERIES", "Distant Cycle Name", region="uk")])
+    session.add_all([_author(52, "Two Series Author"), _author(53, "Tie Author"),
+                     _series("S0EQUAL002", "Same Name"), _series("S0EQUAL001", "Same Name")])
     session.add_all([_author(50, "Order Author"), _author(51, "Uk Only Author", region="uk"),
                      _series("S0TWICE001", "Twice Series", region="us"),
                      _series("S0TWICE001", "Twice Series", region="uk")])
     await session.flush()
     await _link(session, "B0UKAUTH00", authors=[51])
+    await _link(session, "B0TWOSER00", authors=[52], series=[("S0WHEEL002", "3"), ("S0WHEEL001", "7")])
+    await _link(session, "B0TWOEXTRA", authors=[52], series=[("S0WHEEL002", "1")])
+    await _link(session, "B0TIEBOOK0", authors=[53], series=[("S0EQUAL002", "2"), ("S0EQUAL001", "1")])
     for series_region, position in (("us", None), ("uk", "1")):
         await session.execute(insert(book_series).values(
             book_asin="B0SAMESER0", book_region="us", series_asin="S0TWICE001",
@@ -634,3 +644,56 @@ async def test_the_fills_on_a_page_are_hydrated_into_full_records_on_sqlite(stoc
     assert [r["asin"] for r in records] == ["B0COLFER01"]
     assert records[0]["title"] == "Colfer Novel" and records[0]["region"] == "us"
     assert await read(stocked, lambda s: search.hydrate_fill_books(s, [])) == []
+
+
+async def test_a_cjk_title_is_scored_on_the_subtitle_when_that_is_the_shorter_field(stocked):
+    row = next(c for c in (await titles(stocked, "us", "魔法の鍵")).candidates if c.asin == "B0CJKSUB00")
+    assert row.ws == row.cov == len("魔法の鍵") / len("魔法の鍵と短い")
+
+
+async def test_a_person_book_in_two_series_takes_the_first_by_name_in_series_and_order(stocked):
+    scan = await people(stocked, "us", author="Two Series Author")
+    assert asins(scan) == ["B0TWOSER00", "B0TWOEXTRA"]
+    first = scan.candidates[0]
+    assert (first.series_title, first.series_position) == ("The Wheel Cycle", "7")
+
+
+class _Rows:
+    def __init__(self, rows):
+        self.rows = rows
+
+    async def execute(self, statement):
+        return self
+
+    def all(self):
+        return self.rows
+
+
+@pytest.mark.parametrize("rows", [
+    [("B1", "S2", "Same Name", "2"), ("B1", "S1", "Same Name", "1")],
+    [("B1", "S1", "Same Name", "1"), ("B1", "S2", "Same Name", "2")],
+], ids=["higher asin read first", "lower asin read first"])
+async def test_series_of_equal_name_are_told_apart_by_asin_whatever_order_they_are_read(rows):
+    first = await _fill_sqlite._first_series(_Rows(rows), "us", ["B1"], float("inf"))
+    assert first["B1"] == ("S1", "Same Name", "1")
+
+
+async def test_the_lower_titled_series_wins_whatever_order_they_are_read():
+    rows = [("B1", "S1", "Zeta", "9"), ("B1", "S2", "Alpha", "3")]
+    first = await _fill_sqlite._first_series(_Rows(rows), "us", ["B1"], float("inf"))
+    assert first["B1"] == ("S2", "Alpha", "3")
+
+
+@pytest.mark.parametrize("flip", [False, True], ids=["asin order", "reverse order"])
+def test_equally_scored_series_of_a_title_book_are_told_apart_by_asin_whatever_order_they_come(flip):
+    links = [("B1", "2", "S2", "us", "Same Name"), ("B1", "1", "S1", "us", "Same Name")]
+    found = _fill_sqlite._score_latin(
+        [("B1", "us", "Tie Break Volume", None)], links[::-1] if flip else links,
+        "Tie Break Volume", "Same Name", "us", None, float("inf"))
+    assert (found[0].series_title, found[0].series_position) == ("Same Name", "1")
+
+
+async def test_a_title_book_in_two_equal_series_reports_one_of_them(stocked):
+    row = next(c for c in (await titles(stocked, "us", "Tie Break Volume", series="Same Name")).candidates
+               if c.asin == "B0TIEBOOK0")
+    assert row.series_ws == row.series_cov == 1.0 and row.series_position == "1"

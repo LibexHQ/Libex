@@ -73,6 +73,8 @@ TITLES = [
     ("us", "Twin Title Book", {}),
     ("us", "qqq unrelated", {"series": "Distant Cycle Name"}),
     ("us", "Unlinked Words", {}),
+    ("us", "Tie Break Volume", {"series": "Same Name"}),
+    ("us", "魔法の鍵", {}),
     ("us", "The Hobbit", {}),
     ("us", "The Hobbit", {"author": "J.R.R. Tolkien"}),
     ("us", "The Hobbit", {"author": "J. R. R. Tolkien", "narrator": "Rob Inglis"}),
@@ -116,6 +118,8 @@ PEOPLE = [
     ("us", {"narrator": "Rob Inglis", "author": "Eoin Colfer"}),
     ("us", {"author": "J. R. R. Tolkien", "limit": 2}),
     ("us", {"author": "Order Author"}),
+    ("us", {"author": "Two Series Author"}),
+    ("us", {"author": "Tie Author"}),
     ("us", {"author": "Order Author", "limit": 3}),
     ("us", {"author": "..."}),
 ]

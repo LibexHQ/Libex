@@ -64,8 +64,24 @@ FLOOD_CLASS = [("us", "Atlantis"), ("us", "Harry Potter"), ("us", "Smith"), ("us
 
 # ------------------------------------------------------------------ pure checks
 
-def is_fill(row) -> bool:
+def unsold(row) -> bool:
+    """The row says Audible no longer sells it. Audible's own search returns some such rows."""
     return row.get("productState") == UNSOLD
+
+
+def is_fill(row) -> bool:
+    """A row the store added: marked by `mark`, never by its state alone."""
+    return row.get("_fill") is True
+
+
+def mark(rows, planned, seen):
+    """
+    Marks the fills among a response's rows. A fill is an unsold row the planner
+    chose for this search that Audible's own answer to the same search did not
+    carry; an unsold row Audible sent itself is Audible's.
+    """
+    for r in rows:
+        r["_fill"] = unsold(r) and r["asin"] in planned and r["asin"] not in seen
 
 
 def audible_asins(pages) -> list[str]:
@@ -426,7 +442,7 @@ def build_cases(sbx, absent=None):
         if not picks:
             absent.append(f"random titles {region}")
         for i, (tag, (asin, title)) in enumerate(picks):
-            out.append(case(f"{tag}-{region}-{i}", region, {"title": title}, "must", [asin]))
+            out.append(case(f"{tag}-{region}-{i}", region, {"title": title}, "must", [asin], ab=True))
     # jp has no CJK-titled unsold rows, so the CJK cases come from the other five.
     for region in ("uk", "de", "us", "ca", "au"):
         got = sql_rows(sbx, (
@@ -441,7 +457,7 @@ def build_cases(sbx, absent=None):
         for tag, n, kind in (("hi", -(-9 * m // 10), "cjk-in"), ("mid", round(0.62 * m), "cjk-in"),
                              ("lo", max(3, -(-3 * m // 10)), "cjk-out")):
             out.append(case(f"cjk-{region}-{tag}", region, {"title": title[:n]}, kind,
-                            [asin], True, False, limit=50, forbid=[asin]))
+                            [asin], True, True, limit=50, forbid=[asin]))
     short = [r for region in ("uk", "de", "us", "ca", "au") for r in sql_rows(sbx, (
         "SELECT asin || chr(31) || title || chr(31) || region::text FROM books WHERE region = '%s' "
         "AND product_state = '%s' AND (subtitle IS NULL OR subtitle = '') "
@@ -450,8 +466,8 @@ def build_cases(sbx, absent=None):
         absent.append("cjk 5-character title")
     if short:  # the 4-character minimum: 3 of 5 is over half the title and still not enough
         asin, title, region = short[0]
-        out.append(case("cjk-short-3", region, {"title": title[:3]}, "cjk-out", [asin], True, False, 50, [asin]))
-        out.append(case("cjk-short-4", region, {"title": title[:4]}, "cjk-in", [asin], True, False, 50, [asin]))
+        out.append(case("cjk-short-3", region, {"title": title[:3]}, "cjk-out", [asin], True, True, 50, [asin]))
+        out.append(case("cjk-short-4", region, {"title": title[:4]}, "cjk-in", [asin], True, True, 50, [asin]))
     for i, (region, params) in enumerate([
         ("us", {"title": "Atlantis Code"}), ("us", {"title": "Atlantis Gene"}),
         ("us", {"title": "Artemis Fowl 1"}), ("us", {"title": "Artemis Fowl 8"}), ("us", {"title": "Artemis Fowl 17"}),
@@ -521,6 +537,24 @@ def run_phase(meter, cases, enabled):
     return phase
 
 
+def classify(on, off, oracle):
+    """Marks every fill-on row, against what the planner chose and what the fill-off run saw Audible send."""
+    def planned(key):
+        return {a for a, _t, _n in oracle[key].get("placed", [])}
+
+    for cid, got in on.battery.items():
+        seen = {r["asin"] for r in off.battery[cid].rows} if cid in off.battery else set()
+        mark(got.rows, planned(cid), seen)
+    for cid, got in on.abs.items():
+        seen = {r["asin"] for r in off.abs[cid].rows} if cid in off.abs else set()
+        mark(got.rows, planned(cid), seen)
+    for wid, walks in on.walks.items():
+        seen = {r["asin"] for w in off.walks[wid] for rows in w["pages"] for r in rows}
+        for w in walks:
+            for rows in w["pages"]:
+                mark(rows, planned(f"walk:{wid}"), seen)
+
+
 @pytest.fixture(scope="module")
 def evidence():
     data = {"started": datetime.now(timezone.utc).isoformat(), "walks_per_search": WALKS, "budget": FILL_BUDGET}
@@ -564,6 +598,7 @@ def oracle(sbx, cases):
     payload = [{"id": c["id"], "region": c["region"], "params": c["params"]} for c in cases]
     payload += [{"id": cid, "region": r, "params": {("title" if k == "query" else k): v for k, v in prm.items()}}
                 for cid, r, prm, _ in ABS_CASES]
+    payload += [{"id": f"walk:{wid}", "region": r, "params": prm} for wid, r, prm, _ in WALKS_LIST]
     return in_container(sbx, ORACLE, payload)
 
 
@@ -580,13 +615,14 @@ def off(sbx, meter, cases, evidence):
 
 
 @pytest.fixture(scope="module")
-def on(sbx, meter, cases, off, evidence, tmp_path_factory):
+def on(sbx, meter, cases, off, oracle, evidence, tmp_path_factory):
     with sbx.api_env(tmp_path_factory.mktemp("fill"), **{FILL_VAR: "true"}):
         meter.snap = meter._snap()
         probe = meter.search("us", {"title": "Artemis Fowl 7"}, expect_line=True)
         assert probe.fill is not None, "the fill did not turn on"
         phase = run_phase(meter, cases, enabled=True)
     evidence["searches_total"] = meter.spent
+    classify(phase, off, oracle)
     return phase
 
 
@@ -621,11 +657,13 @@ def test_the_dump_is_the_production_one_and_unsold_rows_marked_buyable_are_count
 
 # ------------------------------------------------------------------ switch off
 
-def test_with_the_fill_off_no_stored_row_or_fill_log_line_appears(off):
-    seen = [r for g in off.battery.values() for r in g.rows if is_fill(r)]
-    seen += [r for g in off.abs.values() for r in g.rows if is_fill(r)]
-    seen += [r for ws in off.walks.values() for w in ws for rows in w["pages"] for r in rows if is_fill(r)]
-    assert seen == []
+def test_with_the_fill_off_the_fill_never_runs(off, evidence):
+    # Audible's own search sends some unsold rows, so a row's state is not the sign of a fill.
+    # With the switch off the sign is the fill's own log line, and there is none.
+    rows = [r for g in list(off.battery.values()) + list(off.abs.values()) for r in g.rows]
+    rows += [r for ws in off.walks.values() for w in ws for page in w["pages"] for r in page]
+    evidence["unsold_rows_audible_sent_with_the_fill_off"] = sum(1 for r in rows if unsold(r))
+    assert rows
     assert off.fill_lines == 0
     # Audiobookshelf keeps its five, and carries the two fields whatever the switch says.
     for got in off.abs.values():
@@ -638,7 +676,7 @@ def test_with_the_fill_off_no_stored_row_or_fill_log_line_appears(off):
 def test_the_response_shape_is_the_same_on_and_off(on, off):
     shapes = {frozenset(r) for g in off.battery.values() for r in g.rows}
     assert len(shapes) == 1
-    assert {frozenset(r) for g in on.battery.values() for r in g.rows} == shapes
+    assert {frozenset(r) - {"_fill"} for g in on.battery.values() for r in g.rows} == shapes
 
 
 # ------------------------------------------------------------------ must hit
@@ -657,15 +695,18 @@ def test_numbered_siblings_add_their_own_book_and_none_of_their_neighbours(on, c
     for c in by_kind(cases, "sibling"):
         got = on.battery[c["id"]]
         assert [r["asin"] for r in fills_of(got) if r["asin"] in c["expect"]] == c["expect"], c["id"]
-        assert not [r for r in got.rows if r["asin"] in c["forbid"]], c["id"]
+        # Audible may send a numbered sibling itself; the store must not add one.
+        assert not [r for r in fills_of(got) if r["asin"] in c["forbid"]], c["id"]
 
 
 def test_titles_taken_from_the_dump_each_come_back_in_every_region(on, cases, oracle, evidence):
     wanted = by_kind(cases, "must")
     missing = [c["id"] for c in wanted if not [r for r in on.battery[c["id"]].rows if r["asin"] in c["expect"]]]
-    evidence["dump_titles"] = {"asked": len(wanted), "missing": missing,
+    by_store = [c["id"] for c in wanted if [r for r in fills_of(on.battery[c["id"]]) if r["asin"] in c["expect"]]]
+    evidence["dump_titles"] = {"asked": len(wanted), "missing": missing, "served_by_the_store": len(by_store),
                                "why": {m: oracle[m].get("skip") for m in missing}}
     assert wanted and missing == []
+    assert by_store
 
 
 def test_the_series_walk_serves_each_unsold_series_book_once(sbx, on, evidence):
@@ -742,6 +783,20 @@ def test_fills_sit_where_the_planner_puts_them(on, cases, oracle):
     assert checked > 10
 
 
+def test_the_rows_marked_as_fills_are_the_count_the_app_logged(on):
+    pages = [(g.rows, g.fill) for g in list(on.battery.values()) + list(on.abs.values())]
+    pages += [(rows, f) for ws in on.walks.values() for w in ws for rows, f in zip(w["pages"], w["fills"])]
+    checked = 0
+    for rows, line in pages:
+        if line and not line["skipped"]:
+            assert sum(1 for r in rows if is_fill(r)) == line["on_page"], line
+            checked += 1
+        elif line:
+            # A search the fill skipped carries none, whatever Audible's own rows say.
+            assert not [r for r in rows if is_fill(r)], line
+    assert checked > 100
+
+
 def test_cjk_constants_hold_on_real_titles(on, cases, evidence):
     table = {}
     for c in by_kind(cases, "cjk-in", "cjk-out"):
@@ -764,7 +819,7 @@ def test_the_audiobookshelf_search_holds_nine_at_most_and_says_which_are_stored(
         assert all("isAvailable" in m and "productState" in m for m in got.rows), cid
         stored = fills_of(got)
         if target:
-            assert any(m["productState"] == UNSOLD for m in got.rows), cid
+            assert any(is_fill(m) and m["asin"] == target for m in got.rows), cid
         if cid == "abs-wrong":
             assert stored == []
         # Audible keeps slot 0, which Audiobookshelf's quick match takes verbatim.

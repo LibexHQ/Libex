@@ -417,8 +417,7 @@ def build_cases(sbx):
             picks += sql_rows(sbx, (
                 "SELECT asin || chr(31) || title FROM books WHERE region = '%s' AND product_state = '%s' "
                 "AND title ~ '[àâäçéèêëîïôöûüñãõßÀÉ]' AND char_length(title) BETWEEN 8 AND 60 ORDER BY md5(asin) LIMIT 2" % (region, UNSOLD)))
-        for i, (row,) in enumerate(picks):
-            asin, title = row.split("\x1f")
+        for i, (asin, title) in enumerate(picks):
             out.append(case(f"rand-{region}-{i}", region, {"title": title}, "must", [asin]))
     # jp has no CJK-titled unsold rows, so the CJK cases come from the other five.
     for region in ("uk", "de", "us", "ca", "au"):
@@ -426,7 +425,7 @@ def build_cases(sbx):
             "SELECT asin || chr(31) || title FROM books WHERE region = '%s' AND product_state = '%s' "
             "AND (subtitle IS NULL OR subtitle = '') AND title ~ '^[ぁ-んァ-ヶー一-龥]{10,14}$' ORDER BY md5(asin) LIMIT 1" % (region, UNSOLD)))
         assert got, f"no CJK-only unsold title in {region}"
-        asin, title = got[0][0].split("\x1f")
+        asin, title = got[0]
         m = len(title)
         # Shares of the title 0.9, 0.62 and 0.3 sit clear of the 0.75 and 0.5 bars either way the field is measured.
         for tag, n, kind in (("hi", -(-9 * m // 10), "cjk-in"), ("mid", round(0.62 * m), "cjk-in"),
@@ -438,7 +437,7 @@ def build_cases(sbx):
         "AND product_state = '%s' AND (subtitle IS NULL OR subtitle = '') "
         "AND title ~ '^[ぁ-んァ-ヶー一-龥]{5}$' ORDER BY md5(asin) LIMIT 1" % (region, UNSOLD)))]
     if short:  # the 4-character minimum: 3 of 5 is over half the title and still not enough
-        asin, title, region = short[0][0].split("\x1f")
+        asin, title, region = short[0]
         out.append(case("cjk-short-3", region, {"title": title[:3]}, "cjk-out", [asin], True, False, 50, [asin]))
         out.append(case("cjk-short-4", region, {"title": title[:4]}, "cjk-in", [asin], True, False, 50, [asin]))
     for i, (region, params) in enumerate([
@@ -583,7 +582,7 @@ def test_the_dump_is_the_production_one_and_unsold_rows_marked_buyable_are_count
     rows = sql_rows(sbx, (
         "SELECT region::text || chr(31) || count(*) || chr(31) || count(*) FILTER (WHERE is_buyable) FROM books "
         "WHERE product_state = '%s' GROUP BY region ORDER BY 1" % UNSOLD))
-    per = {r[0].split("\x1f")[0]: [int(x) for x in r[0].split("\x1f")[1:]] for r in rows}
+    per = {region: [int(n), int(buyable)] for region, n, buyable in rows}
     evidence["unsold_and_buyable_by_region"] = per
     evidence["unsold_total"] = sum(v[0] for v in per.values())
     evidence["unsold_with_is_buyable_true"] = sum(v[1] for v in per.values())

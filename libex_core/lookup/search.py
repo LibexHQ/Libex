@@ -508,10 +508,11 @@ async def abs_search(
 
     It asks Audible for five results and returns them. With stored_fill and a
     store, the stored books the fill adds (see search) are placed among those
-    five and the answer can hold up to nine matches. The Audiobookshelf matches
-    carry no marker of which are the unsold ones. Audible's first result is
-    still first whenever Audible has any, so an Audiobookshelf quick match
-    applies the same book as without the fill.
+    five and the answer can hold up to nine matches. A stored book that is no
+    longer sold shows it in the productState of its match, which is Audible's
+    state string as stored; isAvailable does not tell them apart. Audible's
+    first result is still first whenever Audible has any, so an Audiobookshelf
+    quick match applies the same book as without the fill.
 
     An unknown region is NotFoundException (code invalid_request) here, as on
     the hosted route, rather than RegionException. Otherwise as search.

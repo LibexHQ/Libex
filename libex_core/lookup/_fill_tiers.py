@@ -20,7 +20,7 @@ threshold below is rounded to a 32-bit float the same way before it is compared.
     T3  the query's words sit inside a much longer title
     P   a book by exactly the author or narrator asked for
 
-The thresholds were set on the 2026-12-22 dump, against a battery of named
+The thresholds were measured on a dump of the catalog, against a battery of named
 books, wrong near-misses, typos and one-word floods. The nearest wrong match
 ("Atlantis Code" for "Atlantis Complex") has a word similarity of 0.786, the
 typo that must still match ("Atlantis Complx") 0.875 and the cut sits at 0.85.

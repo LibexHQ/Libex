@@ -5,7 +5,7 @@ anchor sets, the page served is the slice of that list, every Audible row is
 asked for at the caller's own limit and never past Audible's offset edge, and a
 page takes the requests it should. A fake Audible reproduces what Audible does
 that a clean fixture would hide: order that depends on the limit, repeated and
-skipped rows, a plateau past the edge, a total that drifts, and a page that
+skipped rows, a total that drifts or understates, and a page that
 answers differently the second time.
 """
 
@@ -22,7 +22,7 @@ from libex_core.lookup._fill import FillPlanError, plan_page
 from libex_core.storage.read.search import FillScan
 from tests.libex_core._fill_support import FakeAudible, candidate
 
-QUERY = _fill.FillQuery(mode=_fill.PERSON, text=None, series=None, author="A Person", narrator=None, cjk=False)
+QUERY = _fill.FillQuery(mode=_fill.PERSON_MODE, text=None, series=None, author="A Person", narrator=None, cjk=False)
 LIMITS = (1, 2, 3, 4, 5, 7, 10, 50)
 
 
@@ -293,47 +293,6 @@ async def test_the_fill_asks_at_the_callers_limit_never_a_fixed_one(anchored):
     assert {limit for _, limit in fake.requests} == {10}
 
 
-async def test_a_plateau_page_is_taken_for_the_end_and_never_for_data(anchored, caplog):
-    # Audible's rows end at 40; past offset + limit of 500 it answers PLATEAU rows.
-    # Force the planner to ask for a plateau by lowering the edge the fake serves to.
-    audible = audible_sequence(30)
-
-    class EdgeAudible(FakeAudible):
-        async def page(self, k, limit):
-            self.requests.append((k, limit))
-            if k * limit >= 20:
-                return [{"asin": f"PLATEAU{i:04d}"} for i in range(limit)], 30
-            return [{"asin": a} for a in self.sequence(limit)[k * limit:(k + 1) * limit]], 30
-
-    anchors = [2, 4, 6]
-    fake = EdgeAudible(audible)
-    with caplog.at_level("WARNING", logger="libex"):
-        filled = await anchored(anchors, fake, 3, 10)
-    assert not any(asin.startswith("PLATEAU") for _, asin in served(filled))
-    assert [r.message for r in caplog.records].count("Search page past Audible's end") >= 1
-    record = next(r for r in caplog.records if r.message == "Search page past Audible's end")
-    assert (record.region, record.limit) == ("us", 10)
-
-
-async def test_a_page_at_the_total_that_still_has_rows_is_the_end_and_one_just_below_it_is_not(anchored):
-    class Past(FakeAudible):
-        async def page(self, k, limit):
-            self.requests.append((k, limit))
-            return [{"asin": f"X{k}{i}"} for i in range(limit)], 20
-
-    # Offset 20 of a total of 20 holds nothing: a page that came back full is not data.
-    filled = await anchored([1, 2], Past([]), 2, 10)
-    assert not any(asin.startswith("X2") for _, asin in served(filled))
-
-    class Inside(Past):
-        async def page(self, k, limit):
-            self.requests.append((k, limit))
-            return ([{"asin": f"X{k}{i}"} for i in range(limit)] if k < 2 else [{"asin": "X20"}]), 21
-
-    filled = await anchored([], Inside([]), 2, 10)
-    assert served(filled) == [("audible", "X20")]
-
-
 def test_the_end_reads_a_total_only_as_far_as_ten_pages_and_never_before_a_row_seen():
     def run_with(pages, limit=10):
         run = _fill._Run("us", 0, limit, None, 1.0)
@@ -350,30 +309,37 @@ def test_the_end_reads_a_total_only_as_far_as_ten_pages_and_never_before_a_row_s
     assert run_with({}) is None
 
 
-async def test_two_straddled_pages_with_the_same_books_are_taken_for_the_end(anchored):
-    audible = audible_sequence(30)
-
-    class Repeats(FakeAudible):
-        async def page(self, k, limit):
-            self.requests.append((k, limit))
-            if k >= 2:
-                return [{"asin": f"SAME{i:04d}"} for i in range(limit)], None
-            return [{"asin": a} for a in self.sequence(limit)[k * limit:(k + 1) * limit]], None
-
-    anchors = [1, 2, 3]
-    fake = Repeats(audible)
-    filled = await anchored(anchors, fake, 3, 10)
-    assert sorted(fake.requests) == [(2, 10), (3, 10)]
-    assert not any(asin.startswith("SAME") for _, asin in served(filled))
+async def audible_rows_of_a_walk(anchored, anchors, fake_for, limit):
+    rows = []
+    for page in range(10):
+        filled = await anchored(anchors, fake_for(), page, limit)
+        rows += [a for kind, a in served(filled) if kind == "audible"]
+    return rows
 
 
-async def test_neither_guard_fires_on_the_empty_page_past_a_small_sets_end_or_a_real_page_just_inside_the_total(anchored, caplog):
-    audible = audible_sequence(23)
-    with caplog.at_level("WARNING", logger="libex"):
-        await anchored([2], FakeAudible(audible), 2, 10)       # page 2 holds the last 3 rows
-        await anchored([2], FakeAudible(audible), 3, 10)       # past the end: []
-        await anchored([], FakeAudible(audible_sequence(21)), 2, 10)   # offset 20 is below the total of 21
-    assert [r for r in caplog.records if r.message == "Search page past Audible's end"] == []
+@pytest.mark.parametrize(("limit", "repeated"), [(1, [(5, 4)]), (2, [(6, 4), (7, 5)])])
+async def test_rows_audible_repeats_across_a_page_boundary_are_served_twice_as_without_the_fill(anchored, limit, repeated):
+    # At limit 2 Audible's pages 2 and 3 hold the same two books: two pages with
+    # the same ASIN list, a straddle of which fill mode asks for together. That
+    # is Audible's own repeat, served as it is, and never the end.
+    sequence = audible_sequence(30)
+    for row, source in repeated:
+        sequence[row] = sequence[source]
+    plain = await audible_rows_of_a_walk(anchored, [], lambda: FakeAudible(sequence), limit)
+    for anchors in ([3, 9, 15], [1, 2, 3, 4, 5, 6], [2]):
+        filled = await audible_rows_of_a_walk(anchors=anchors, anchored=anchored, fake_for=lambda: FakeAudible(sequence), limit=limit)
+        assert filled == plain[:len(filled)] and len(plain) - len(anchors) <= len(filled) < len(plain)
+    assert plain.count(sequence[4]) == 2
+
+
+@pytest.mark.parametrize("total", [0, 1, 5, 20, 21])
+async def test_a_total_audible_understates_never_drops_a_row_that_it_served(anchored, total):
+    sequence = audible_sequence(60)
+    for limit in (3, 10):
+        plain = await audible_rows_of_a_walk(anchored, [], lambda: FakeAudible(sequence, total=total), limit)
+        filled = await audible_rows_of_a_walk(anchored, [2, 4, 6], lambda: FakeAudible(sequence, total=total), limit)
+        assert plain == sequence[:len(plain)] and len(plain) == min(60, 10 * limit)
+        assert filled == plain[:len(filled)] and len(filled) == min(60, 10 * limit - 3)
 
 
 async def test_a_page_that_answers_differently_the_second_time_only_moves_rows_at_the_straddle(anchored):

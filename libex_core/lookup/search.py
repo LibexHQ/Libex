@@ -16,8 +16,9 @@ book by book exactly as the book lookups do.
 
 With a store, search and abs_search can also add the books Audible still lists
 but no longer sells, when the caller asks for it (stored_fill). That is the
-one place the store is read on a search, and only by those two: the narrator
-search and the quick search never read it for a catalog result.
+only way a catalog search gains books Audible did not return, and only search
+and abs_search do it: the narrator search and the quick search never read the
+store for a catalog result.
 
 What a caller typed is sent to Audible as given and never inspected, logged or
 repeated in an exception message. Nothing here reads the environment.
@@ -73,7 +74,9 @@ ABS_SEARCH_LIMIT = 5
 # more than this: Audiobookshelf's own match list is for choosing from.
 ABS_MAX_MATCHES = 9
 
-# The whole stored fill, a local store's own bound on its reads included.
+# The whole stored fill: its own budget plus the two seconds a SQLite store may
+# spend scoring (FILL_SQLITE_SECONDS in the storage reader, which this module
+# cannot import without the storage extra; a test holds the two together).
 STORED_FILL_TIMEOUT = _fill.FILL_TIMEOUT_SECONDS + 2.0
 
 _NOT_FOUND_MESSAGE = "No books found"
@@ -261,8 +264,6 @@ async def _search_books_filled(
         )
         products = filter_products([s.record for s in answered.slots if s.kind == _fill.AUDIBLE])
         aligned = await _normalize_search_products(products, region) if products else []
-    except _fill.FillPlanError:
-        raise
     except Exception as e:
         logger.error("Search failed", extra={
             "region": region,
@@ -505,10 +506,11 @@ async def abs_search(
     {"matches": [...]}. query stands in for title.
 
     It asks Audible for five results and returns them. With stored_fill and a
-    store, the stored books that adds (see search) are placed among those five
-    and the answer can hold up to nine matches. Audible's first result is still
-    first whenever Audible has any, so an Audiobookshelf quick match applies the
-    same book as without the fill.
+    store, the stored books the fill adds (see search) are placed among those
+    five and the answer can hold up to nine matches. The Audiobookshelf matches
+    carry no marker of which are the unsold ones. Audible's first result is
+    still first whenever Audible has any, so an Audiobookshelf quick match
+    applies the same book as without the fill.
 
     An unknown region is NotFoundException (code invalid_request) here, as on
     the hosted route, rather than RegionException. Otherwise as search.

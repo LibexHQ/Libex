@@ -12,7 +12,7 @@ import pytest
 
 # Local
 from libex_core.lookup import _fill
-from libex_core.lookup._fill import PERSON, TITLE, fill_query
+from libex_core.lookup._fill import PERSON_MODE, TITLE_MODE, fill_query
 
 
 def ok(**kwargs):
@@ -28,7 +28,7 @@ def skipped(**kwargs):
 def test_a_title_search_is_title_mode_with_its_text_and_its_series_text():
     query = ok(title="Artemis Fowl 7")
     assert (query.mode, query.text, query.series, query.author, query.narrator, query.cjk) == (
-        TITLE, "Artemis Fowl 7", "Artemis Fowl", None, None, False)
+        TITLE_MODE, "Artemis Fowl 7", "Artemis Fowl", None, None, False)
 
 
 def test_a_series_text_keeps_its_stopwords_and_is_the_whole_text_without_a_position():
@@ -44,14 +44,14 @@ def test_keywords_stand_in_for_a_title_only_when_there_is_none():
 
 def test_a_person_given_beside_a_title_must_match_too_and_is_cleaned():
     query = ok(title="The Martian", author="Andy Weir", narrator="R. C. Bray")
-    assert (query.mode, query.author, query.narrator) == (TITLE, "Andy Weir", "R. C. Bray")
+    assert (query.mode, query.author, query.narrator) == (TITLE_MODE, "Andy Weir", "R. C. Bray")
 
 
 def test_an_author_or_a_narrator_alone_is_person_mode():
-    assert ok(author="Eoin Colfer").mode == PERSON
-    assert ok(narrator="Simon Vance").mode == PERSON
+    assert ok(author="Eoin Colfer").mode == PERSON_MODE
+    assert ok(narrator="Simon Vance").mode == PERSON_MODE
     both = ok(author="Eoin Colfer", narrator="Simon Vance")
-    assert (both.mode, both.text, both.series) == (PERSON, None, None)
+    assert (both.mode, both.text, both.series) == (PERSON_MODE, None, None)
 
 
 @pytest.mark.parametrize("kwargs", [

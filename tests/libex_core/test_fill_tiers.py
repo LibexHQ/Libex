@@ -150,6 +150,15 @@ def test_a_position_in_the_query_keeps_the_series_from_making_every_book_t2():
     assert tier("Quiet Harbour 3", _series("4", ws=1.0, cov=1.0, title="Quiet Harbour Four")) is None
 
 
+def test_a_position_in_the_query_still_keeps_the_series_from_making_a_book_t2_when_its_title_holds_the_number():
+    # The digit guard passes (the title has a 3), so only the position check
+    # stops the series name from grading this fourth book.
+    book = candidate(title="Three Nights At Sea 3", ws=0.2, cov=0.2, series_title="Quiet Harbour",
+                     series_position="4", series_ws=1.0, series_cov=1.0)
+    assert tier("Quiet Harbour 3", book) is None
+    assert tier("Quiet Harbour", book) == T2
+
+
 def test_the_digit_exemption_checks_the_position_not_the_title():
     # The title holds no 7, the stored position is 7: this is the seventh book.
     assert tier("Artemis Fowl 7", _series("7", title="The Atlantis Complex")) == T1

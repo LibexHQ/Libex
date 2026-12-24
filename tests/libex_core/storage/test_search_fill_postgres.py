@@ -391,6 +391,20 @@ async def test_the_person_read_is_timed_first_and_read_only_too(engine):
         assert (await s.execute(text("SHOW transaction_read_only"))).scalar() == "on"
 
 
+async def test_the_hydration_is_timed_first_and_read_only_too(engine):
+    async with AsyncSession(engine) as s:
+        page = (await search.fill_title_candidates(s, "us", "Atlantis Complex")).candidates
+    seen = _record(engine)
+    async with AsyncSession(engine) as s:
+        assert await search.hydrate_fill_books(s, page)
+        assert seen[0] == "SET LOCAL statement_timeout = 300"
+        assert (await s.execute(text("SHOW transaction_read_only"))).scalar() == "on"
+    seen.clear()
+    async with AsyncSession(engine) as s:
+        assert await search.hydrate_fill_books(s, []) == []
+    assert seen == []
+
+
 async def test_a_statement_past_the_timeout_is_cancelled(engine, monkeypatch):
     monkeypatch.setattr(search, "FILL_STATEMENT_TIMEOUT_MS", 200)
     async with AsyncSession(engine) as s:

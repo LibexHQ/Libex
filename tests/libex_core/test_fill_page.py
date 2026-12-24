@@ -25,7 +25,7 @@ from libex_core.storage.read import search as reader
 from libex_core.storage.read.search import FillScan
 from tests.libex_core._fill_support import FakeAudible, candidate
 
-QUERY = _fill.FillQuery(mode=_fill.PERSON, text=None, series=None, author="Planted Sentinel Name", narrator=None, cjk=False)
+QUERY = _fill.FillQuery(mode=_fill.PERSON_MODE, text=None, series=None, author="Planted Sentinel Name", narrator=None, cjk=False)
 SENTINEL = "zq9-sentinel-from-the-database"
 
 
@@ -350,20 +350,43 @@ async def test_a_failed_read_is_the_plain_page_and_an_empty_one_is_too(caplog):
 
 
 async def test_candidates_that_grade_to_nothing_add_nothing(caplog):
-    title_query = _fill.FillQuery(mode=_fill.TITLE, text="quiet harbour lights", series="quiet harbour lights",
+    title_query = _fill.FillQuery(mode=_fill.TITLE_MODE, text="quiet harbour lights", series="quiet harbour lights",
                                   author=None, narrator=None, cjk=False)
     weak = FillScan([candidate(f"B0WEAK{i:05d}", ws=0.3, cov=0.1) for i in range(5)])
     audible = rows("A", 30)
     assert served(await run(FakeAudible(audible), scan=weak, query=title_query)) == plain(audible, 0, 10)
 
 
-async def test_a_bug_in_the_planner_is_raised_and_never_taken_for_a_fill_failure(monkeypatch):
+@pytest.mark.parametrize("page", [0, 2])
+async def test_a_bug_in_the_planner_gives_the_plain_page_and_is_logged_as_an_error(monkeypatch, caplog, page):
     def broken(*args, **kwargs):
-        raise FillPlanError("bug")
+        raise FillPlanError(SENTINEL)
 
     monkeypatch.setattr(_fill, "plan_page", broken)
-    with pytest.raises(FillPlanError):
-        await run(FakeAudible(rows("A", 30)))
+    audible = rows("A", 40)
+    got = served(await run(FakeAudible(audible), page=page))
+    assert got == plain(audible, page, 10)
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert [r.getMessage() for r in errors] == ["Search stored fill planned a page Audible cannot serve"]
+    assert (errors[0].region, errors[0].page, errors[0].limit) == ("us", page, 10)
+    assert SENTINEL not in caplog.text
+
+
+async def test_an_unexpected_failure_is_a_warning_and_a_timeout_or_a_skip_is_not(caplog):
+    caplog.set_level(logging.DEBUG, logger="libex")
+    audible = rows("A", 30)
+
+    async def broken():
+        raise RuntimeError(SENTINEL)
+
+    async def stalled():
+        await asyncio.sleep(30)
+
+    await run(FakeAudible(audible), read=broken)
+    await run(FakeAudible(audible), read=stalled, timeout=0.02)
+    await run(FakeAudible(audible), scan=FillScan([], "broad"))
+    levels = {r.reason: r.levelno for r in caplog.records if r.getMessage() == "Search stored fill skipped"}
+    assert levels == {"error": logging.WARNING, "timeout": logging.INFO, "broad": logging.INFO}
 
 
 # ============================================================
@@ -460,7 +483,7 @@ def _dbapi_error(code):
     return DBAPIError("SELECT 1", {}, orig)
 
 
-TITLE_QUERY = _fill.FillQuery(mode=_fill.TITLE, text="quiet harbour", series="quiet harbour", author=None, narrator=None, cjk=False)
+TITLE_QUERY = _fill.FillQuery(mode=_fill.TITLE_MODE, text="quiet harbour", series="quiet harbour", author=None, narrator=None, cjk=False)
 
 
 async def test_a_statement_the_server_cancelled_is_rolled_back_and_is_a_timeout(monkeypatch, caplog):
@@ -506,7 +529,7 @@ async def test_the_reader_is_given_the_search_exactly(monkeypatch):
         return FillScan([])
 
     monkeypatch.setattr(reader, "fill_title_candidates", title)
-    query = _fill.FillQuery(mode=_fill.TITLE, text="quiet harbour", series="quiet", author="An Author", narrator="A Voice", cjk=False)
+    query = _fill.FillQuery(mode=_fill.TITLE_MODE, text="quiet harbour", series="quiet", author="An Author", narrator="A Voice", cjk=False)
     read_candidates, _ = _fill.stored_reads(store, query, "de")
     await read_candidates()
     assert seen == {"region": "de", "text": "quiet harbour", "series": "quiet", "author": "An Author", "narrator": "A Voice"}

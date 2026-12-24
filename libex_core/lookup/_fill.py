@@ -37,6 +37,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 # Core
+from libex_core.audible.books import settle_flags_list
 from libex_core.audible.search import AUDIBLE_SEARCH_OFFSET_CEILING
 from libex_core.lookup import _fill_tiers as tiers
 from libex_core.lookup import _store
@@ -66,8 +67,8 @@ MAX_TEXT_LENGTH = 200
 # pages of the caller's limit.
 TOTAL_CLAMP_PAGES = 10
 
-TITLE = "title"
-PERSON = "person"
+TITLE_MODE = "title"
+PERSON_MODE = "person"
 
 AUDIBLE = "audible"
 FILL = "fill"
@@ -79,7 +80,8 @@ HydrateFills = Callable[["list[FillCandidate]"], Awaitable[list[dict[str, Any]]]
 
 class FillPlanError(RuntimeError):
     """The planner asked for an Audible page that cannot exist: a bug in the
-    planner, not an outage, and never to be taken for one."""
+    planner, not an outage. fill_page logs it as an error and gives the page
+    Audible alone gives."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,7 +174,7 @@ def fill_query(
     cleaned_text = cleaned.get("text")
     prepared = tiers._reader()
     return FillQuery(
-        mode=TITLE if cleaned_text else PERSON,
+        mode=TITLE_MODE if cleaned_text else PERSON_MODE,
         text=cleaned_text,
         series=tiers.split_position(cleaned_text)[0] if cleaned_text else None,
         author=cleaned.get("author"),
@@ -284,28 +286,6 @@ class _Run:
             await self._fetch(missing[0])
         else:
             await _together(*(self._fetch(k) for k in missing))
-        self._drop_past_the_end(missing)
-
-    def _drop_past_the_end(self, fetched: Sequence[int]) -> None:
-        """Audible answers a page past its last with a repeating page of rows it
-        never served, not an empty one. A page that came back non-empty at or
-        beyond the total of its own response, or twice running with the same
-        books, is that page and is treated as the end: its rows are dropped."""
-        past = set()
-        for k in fetched:
-            rows, total = self.pages[k]
-            if k > 0 and rows and total is not None and k * self.limit >= total:
-                past.add(k)
-        for k in sorted(self.pages):
-            rows, _ = self.pages[k]
-            following = self.pages.get(k + 1)
-            if rows and following and _asins(rows) == _asins(following[0]):
-                past.update((k, k + 1))
-        for k in past:
-            logger.warning("Search page past Audible's end", extra={
-                "region": self.region, "page": k, "limit": self.limit,
-            })
-            self.pages[k] = ([], self.pages[k][1])
 
     def end(self) -> int | None:
         """Where Audible's rows end, as far as this request can tell.
@@ -428,6 +408,11 @@ async def fill_page(
             logger.error("Search stored fill needed more Audible requests than it may make", extra={
                 "region": region, "page": page, "limit": limit, "audible_requests": run.requests,
             })
+        except FillPlanError:
+            run.skip = "plan"
+            logger.error("Search stored fill planned a page Audible cannot serve", extra={
+                "region": region, "page": page, "limit": limit,
+            })
     if slots is None:
         placed = []
         slots = await _plain_page(run)
@@ -486,7 +471,9 @@ def _log(run: _Run, query: FillQuery, placed: list[tiers.Placed], slots: list[Sl
         extra = {**common, "reason": run.skip, "audible_requests": run.requests}
         if run.error_type is not None:
             extra["error_type"] = run.error_type
-        logger.info("Search stored fill skipped", extra=extra)
+        # An unexpected failure is worth a line of its own; a timeout or a
+        # skipped read is the fill working as designed.
+        logger.log(logging.WARNING if run.skip == "error" else logging.INFO, "Search stored fill skipped", extra=extra)
         return
     graded = {t: sum(1 for p in placed if p.tier == t) for t in (tiers.T1, tiers.T2, tiers.T3, tiers.PERSON)}
     logger.info("Search stored fill", extra={
@@ -526,12 +513,11 @@ def stored_reads(
     search into an error."""
     from sqlalchemy.exc import DBAPIError
 
-    from libex_core.audible.books import settle_flags_list
     from libex_core.storage.read import search as reader
 
     async def read_one(session: Any) -> "FillScan":
         try:
-            if query.mode == PERSON:
+            if query.mode == PERSON_MODE:
                 return await reader.fill_person_candidates(
                     session, region, author=query.author, narrator=query.narrator)
             return await reader.fill_title_candidates(

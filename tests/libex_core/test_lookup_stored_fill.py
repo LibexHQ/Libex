@@ -17,24 +17,23 @@ import shutil
 # Third party
 import pytest
 import pytest_asyncio
+from sqlalchemy import func, select
 
 # Local
 from libex_core.exceptions import AudibleAPIException, NotFoundException
-from libex_core.lookup import abs_search, narrator_books, quick_search, search
-from libex_core.lookup.search import ABS_MAX_MATCHES, ABS_SEARCH_LIMIT, _search_books
-from libex_core.lookup import _fill
+from libex_core.lookup import _fill, _store, abs_search, narrator_books, quick_search, search
+from libex_core.lookup.search import ABS_MAX_MATCHES, ABS_SEARCH_LIMIT, STORED_FILL_TIMEOUT, _search_books
 from libex_core.models import AbsSearchResponse
-from libex_core.storage.models import UNSOLD_PRODUCT_STATE
+from libex_core.storage.models import UNSOLD_PRODUCT_STATE, Book, Narrator
 from libex_core.storage.read import search as reader
-from libex_core.storage.store import LocalStore
+from libex_core.storage.store import LocalStore, StoreClosed
+from tests.libex_core.storage._support import STAMP, _book
 from tests.libex_core.storage.test_search_fill_postgres import (
     _author,
     _link,
     _series,
     _unsold,
 )
-from tests.libex_core.storage._support import STAMP, _book
-from libex_core.storage.models import Narrator
 
 REGIONS = ("us", "uk", "ca", "au", "de", "fr", "it", "es", "jp", "in", "br")
 ATLANTIS = "B0ATLANTIS"
@@ -262,8 +261,6 @@ async def test_the_fill_rows_are_the_stored_books_as_every_lookup_returns_them(s
 
 
 async def test_a_stored_book_is_never_written_back(store, monkeypatch):
-    from libex_core.lookup import _store
-
     written = []
     persist = _store.persist_books
 
@@ -277,21 +274,22 @@ async def test_a_stored_book_is_never_written_back(store, monkeypatch):
     assert written and all(a.startswith("B0AUD") for a in written)
 
 
-async def test_a_planner_bug_is_raised_as_it_is_and_never_taken_for_an_outage(store, monkeypatch):
+async def test_a_planner_bug_gives_audibles_page_and_is_never_an_error_to_the_caller(store, monkeypatch):
     def broken(*args, **kwargs):
         raise _fill.FillPlanError("bug")
 
     monkeypatch.setattr(_fill, "plan_page", broken)
-    with pytest.raises(_fill.FillPlanError):
-        await search(Audible(audible_books(30)), title="Artemis Fowl 7", store=store, stored_fill=True)
+    result = await search(Audible(audible_books(30)), title="Artemis Fowl 7", store=store, stored_fill=True)
+    assert asins(result) == [f"B0AUD{i:05d}" for i in range(10)]
+
+
+def test_the_whole_fill_time_is_the_fills_own_plus_a_sqlite_stores_scoring_deadline():
+    assert STORED_FILL_TIMEOUT == _fill.FILL_TIMEOUT_SECONDS + reader.FILL_SQLITE_SECONDS
 
 
 async def test_only_audibles_books_are_written_to_the_store_and_the_stored_ones_are_left_as_they_are(store):
     await search(Audible(audible_books(5)), title="Artemis Fowl 7", store=store, stored_fill=True)
     async with store.session() as session:
-        from sqlalchemy import func, select
-
-        from libex_core.storage.models import Book
         written = (await session.execute(select(func.count()).select_from(Book).where(Book.asin.like("B0AUD%")))).scalar()
         unchanged = (await session.execute(select(Book).where(Book.asin == ATLANTIS))).scalar_one()
     assert written == 5
@@ -411,8 +409,6 @@ async def test_a_store_that_cannot_answer_gives_audibles_page(store, monkeypatch
 
 async def test_a_closed_store_is_the_callers_error_as_everywhere(store):
     await store.close()
-    from libex_core.storage.store import StoreClosed
-
     with pytest.raises(StoreClosed):
         await search(Audible(audible_books(5)), title="Artemis Fowl 7", store=store, stored_fill=True)
 

@@ -647,14 +647,20 @@ class FillScan:
     skipped: str | None = None
 
 
+async def _bound_fill_session(session: AsyncSession) -> None:
+    """The first statements of a fill's transaction on Postgres: nothing it runs
+    is unbounded, and nothing it runs can write."""
+    await session.execute(text(f"SET LOCAL statement_timeout = {int(FILL_STATEMENT_TIMEOUT_MS)}"))
+    await session.execute(text("SET LOCAL transaction_read_only = on"))
+
+
 async def _prepare_fill(session: AsyncSession) -> bool:
     """Bounds and settles the session. The first statement is the timeout, so
     nothing a fill runs is unbounded. Returns whether the server can run it: the
     fill's index and text use normalize(), which needs a UTF8 server."""
     if dialect_name(session) != "postgresql":
         raise NotImplementedError("the stored fill needs PostgreSQL with the pg_trgm and unaccent extensions")
-    await session.execute(text(f"SET LOCAL statement_timeout = {int(FILL_STATEMENT_TIMEOUT_MS)}"))
-    await session.execute(text("SET LOCAL transaction_read_only = on"))
+    await _bound_fill_session(session)
     encoding = (await session.execute(text(
         "SELECT set_config('jit', 'off', true), "
         f"set_config('work_mem', '{SEARCH_WORK_MEM}', true), "
@@ -885,7 +891,11 @@ async def fill_person_candidates(
 
 async def hydrate_fill_books(session: AsyncSession, candidates: list[FillCandidate]) -> list[dict[str, Any]]:
     """The full records of the fills a page will show, in the order given. The
-    only way a fill leaves this module: the single lookups' own record."""
+    only way a fill leaves this module: the single lookups' own record. On
+    Postgres the session should be fresh, as for the candidate reads: the first
+    statement run on it is the timeout."""
     if len(candidates) > FILL_HYDRATE_LIMIT:
         raise ValueError(f"at most {FILL_HYDRATE_LIMIT} fills are hydrated at once")
+    if candidates and dialect_name(session) == "postgresql":
+        await _bound_fill_session(session)
     return await _hydrate_books(session, [(c.asin, c.region) for c in candidates])

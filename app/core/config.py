@@ -42,6 +42,10 @@ class Settings(BaseSettings):
     cache_enabled: bool = True
     cache_ttl: int = 86400         # 24 hours default
 
+    # Search stored fill. Env-only: no header or query parameter reads it, so a
+    # caller can never turn it on. Off, search opens no session and runs no SQL.
+    search_stored_fill_enabled: bool = False
+
     # Audible
     default_region: str = "us"
     audible_proxy_url: str = ""

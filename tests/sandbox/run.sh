@@ -6,6 +6,7 @@
 #   tests/sandbox/run.sh empty    [--log-level DEBUG] [--smoke] [--keep]
 #   tests/sandbox/run.sh snapshot --dump PATH --dump-sha256 HEX \
 #                                 --rollback-image REF@sha256:DIGEST [--log-level DEBUG] [--smoke] [--keep]
+#   tests/sandbox/run.sh reuse    --from empty|snapshot [--log-level DEBUG] [--keep] [-- PYTEST ARGS]
 #
 # empty     a fresh volume, migrated from base by the image's entrypoint.
 # snapshot  a backup dump, fetched by hand into ~/libex-sandbox/ (0700 dir,
@@ -17,6 +18,18 @@
 # --smoke   pre-flight, build, start, /health, teardown. No tests, no Audible.
 # --keep    once the stack is up, leave it and its volume up whatever happens
 #           next, skip the rollback rehearsal, and print the teardown command.
+# reuse     the stack a --keep run (or a killed one) left: no restore, no
+#           migration, the dump untouched. Refuses unless the db volume exists
+#           and is at this branch's alembic head; rebuilds and restarts only
+#           the api, then runs pytest. --from is the mode the volume was made
+#           in. Until the api is up nothing is torn down; after that, without
+#           --keep, teardown is the normal one and destroys the volume.
+# -- ARGS   pytest gets ARGS instead of tests/sandbox/ (any mode). A partial
+#           run may deselect tests and miss the positive controls; both are
+#           reported and neither fails it.
+#
+# LIBEX_SANDBOX_PROJECT picks another compose project, libex-sandbox-<suffix>,
+# so a second stack can run beside a kept one.
 #
 # Every run that reaches pytest copies the app's logs to
 # ~/libex-sandbox/applogs-<UTC timestamp>/ (0700) and keeps them.
@@ -49,12 +62,17 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(git -C "$here" rev-parse --show-toplevel)
 compose_file="$here/compose.yml"
 
+project=${LIBEX_SANDBOX_PROJECT:-libex-sandbox}
+[[ $project =~ ^libex-sandbox(-[a-z0-9]+)?$ ]] || die "LIBEX_SANDBOX_PROJECT must be libex-sandbox[-suffix]"
+
 mode=${1:-}
-[[ $mode == empty || $mode == snapshot ]] || die "usage: run.sh empty|snapshot [options]"
+[[ $mode == empty || $mode == snapshot || $mode == reuse ]] || die "usage: run.sh empty|snapshot|reuse [options]"
 shift
-log_level=INFO smoke=0 keep=0 dump="" dump_sha="" rollback_image=""
+log_level=INFO smoke=0 keep=0 dump="" dump_sha="" rollback_image="" from="" pytest_args=()
 while (($#)); do
     case $1 in
+        --) shift; pytest_args=("$@"); break ;;
+        --from) from=${2:?}; shift 2 ;;
         --log-level) log_level=${2:?}; shift 2 ;;
         --smoke) smoke=1; shift ;;
         --keep) keep=1; shift ;;
@@ -71,6 +89,14 @@ if [[ $mode == snapshot ]]; then
 else
     [[ -z $dump && -z $rollback_image ]] || die "--dump and --rollback-image are snapshot-only"
 fi
+if [[ $mode == reuse ]]; then
+    [[ $from == empty || $from == snapshot ]] || die "reuse needs --from empty|snapshot"
+    ((!smoke)) || die "--smoke is not for reuse"
+else
+    [[ -z $from ]] || die "--from is reuse-only"
+fi
+partial=0
+((${#pytest_args[@]})) && partial=1 || pytest_args=(tests/sandbox/)
 
 # ---------------------------------------------------------------- pre-flight
 
@@ -93,22 +119,25 @@ env_file="$tmp/sandbox.env"
 # Every docker call goes through these. env -i drops the caller's environment,
 # because a shell variable beats --env-file and COMPOSE_PROJECT_NAME beats name:.
 D=(env -i "PATH=$PATH" "HOME=$HOME" docker --context default)
-DC=("${D[@]}" compose -p libex-sandbox -f "$compose_file" --env-file "$env_file")
+DC=("${D[@]}" compose -p "$project" -f "$compose_file" --env-file "$env_file")
 psql_() { "${DC[@]}" exec -T db psql -U libex -d libex -v ON_ERROR_STOP=1 -Atq "$@"; }
 
-image="" image_built=0 rollback_pulled=0 kept=0
+# reuse starts kept: a refusal before the api is up must never take the volume.
+image="" image_built=0 rollback_pulled=0 kept=0 url=""
+[[ $mode == reuse ]] && kept=1
 cleanup() {
     local status=$?
     trap - EXIT INT TERM
     set +e
     if ((kept)); then
         rm -rf "$tmp"
-        ((status == 0)) && say "PASS, kept up at $url" || say "FAIL ($status), kept up at $url"
-        say "tear down with: docker --context default compose -p libex-sandbox down -v --remove-orphans" \
-            "&& docker --context default image rm $image"
+        ((status == 0)) && say "PASS, stack left in place at $url" || say "FAIL ($status), stack left in place"
+        say "tear down with: docker --context default compose -p $project down -v --remove-orphans" \
+            "${image:+&& docker --context default image rm $image}"
         exit "$status"
     fi
     if [[ -s $env_file ]]; then
+        [[ $mode == reuse ]] && say "reuse without --keep: destroying $project and its restored volume"
         "${DC[@]}" down -v --remove-orphans >/dev/null 2>&1
     fi
     ((rollback_pulled)) && "${D[@]}" image rm "$rollback_image" >/dev/null 2>&1
@@ -117,9 +146,9 @@ cleanup() {
     local kind left
     for kind in container volume network; do
         if [[ $kind == container ]]; then
-            left=$("${D[@]}" ps -aq --filter label=com.docker.compose.project=libex-sandbox)
+            left=$("${D[@]}" ps -aq --filter label=com.docker.compose.project=$project)
         else
-            left=$("${D[@]}" "$kind" ls -q --filter label=com.docker.compose.project=libex-sandbox)
+            left=$("${D[@]}" "$kind" ls -q --filter label=com.docker.compose.project=$project)
         fi
         if [[ -n $left ]]; then
             printf 'sandbox: teardown left %s(s): %s\n' "$kind" "$left" >&2
@@ -137,8 +166,14 @@ endpoint=$("${D[@]}" context inspect default --format '{{.Endpoints.docker.Host}
 [[ $endpoint == unix:///var/run/docker.sock ]] || die "refusing: default context is $endpoint"
 driver=$("${D[@]}" info --format '{{.LoggingDriver}}')
 [[ $driver == json-file || $driver == local ]] || die "refusing: log driver $driver"
-[[ -z $("${D[@]}" ps -aq --filter label=com.docker.compose.project=libex-sandbox) ]] \
-    || die "refusing: libex-sandbox containers already exist"
+if [[ $mode == reuse ]]; then
+    "${D[@]}" volume inspect "${project}_sandbox-pg" >/dev/null 2>&1 \
+        || die "refusing: no ${project}_sandbox-pg volume to reuse"
+    say "reusing $project; without --keep, its restored volume is destroyed at exit"
+else
+    [[ -z $("${D[@]}" ps -aq --filter label=com.docker.compose.project=$project) ]] \
+        || die "refusing: $project containers already exist"
+fi
 
 # Generated here, not by the router's __main__, which imports the app, reads
 # .env and prints a curl line. Only the digests are ever written down.
@@ -191,10 +226,10 @@ check_config() {
     shift
     "${DC[@]}" "$@" config --format json | python3 -I -c '
 import json, sys
-image, proxies = sys.argv[1], json.loads("[" + sys.argv[2] + "]")
+image, proxies, project = sys.argv[1], json.loads("[" + sys.argv[2] + "]"), sys.argv[3]
 c = json.load(sys.stdin)
 def fail(m): sys.exit("refusing: compose config: " + m)
-if c.get("name") != "libex-sandbox": fail("project name")
+if c.get("name") != project: fail("project name")
 s = c.get("services") or {}
 if set(s) != {"api", "db"}: fail("services are %s" % sorted(s))
 banned = {"container_name", "network_mode", "pid", "ipc", "privileged", "cap_add",
@@ -232,7 +267,7 @@ if env.get("WEB_CONCURRENCY") != "6": fail("WEB_CONCURRENCY")
 if env.get("SEARCH_STORED_FILL_ENABLED") not in ("true", "false"): fail("SEARCH_STORED_FILL_ENABLED")
 ports = api.get("ports") or []
 if len(ports) != 1: fail("api ports")
-print(ports[0]["published"])' "$want" "$PROXIES"
+print(ports[0]["published"])' "$want" "$PROXIES" "$project"
 }
 port=$(check_config "$image")
 url="http://127.0.0.1:$port"
@@ -345,9 +380,31 @@ if bad:
         "AccessExclusiveLock on books seen on $locked of $probes probes"
 fi
 
+# ------------------------------------------------------------------- reuse
+
+if [[ $mode == reuse ]]; then
+    # The db as it stands, never recreated; a missing container is made on the volume.
+    "${DC[@]}" up -d --wait --no-recreate db
+    at=$(psql_ -c "SELECT version_num FROM alembic_version")
+    head=$("${DC[@]}" run --rm --no-deps -T api alembic heads | awk '{print $1; exit}')
+    [[ -n $head && $at == "$head" ]] || die "refusing: the volume is at ${at:-nothing}, this branch's head is $head"
+    # The log volume still holds the last run's logs: keep them, then empty it
+    # so the greps below read this run alone.
+    previous="$HOME/libex-sandbox/applogs-$(date -u +%Y%m%dT%H%M%SZ)-previous"
+    mkdir -p "$previous"
+    chmod 700 "$previous"
+    "${DC[@]}" run --rm --no-deps -T --entrypoint tar api -C /app/logs -cf - . | tar -x -C "$previous"
+    "${DC[@]}" run --rm --no-deps -T --entrypoint find api /app/logs -mindepth 1 -delete
+    say "previous app logs kept in $previous"
+fi
+
 # ---------------------------------------------------------------------- up
 
-"${DC[@]}" up -d --wait --wait-timeout 300
+if [[ $mode == reuse ]]; then
+    "${DC[@]}" up -d --wait --wait-timeout 300 --no-deps api
+else
+    "${DC[@]}" up -d --wait --wait-timeout 300
+fi
 health
 say "up at $url, /health 200"
 kept=$keep
@@ -356,21 +413,23 @@ kept=$keep
 # ------------------------------------------------------------------- pytest
 
 cd "$repo"
-export LIBEX_SANDBOX_URL="$url" LIBEX_SANDBOX_PROJECT=libex-sandbox LIBEX_SANDBOX_MODE="$mode" \
+export LIBEX_SANDBOX_URL="$url" LIBEX_SANDBOX_PROJECT="$project" LIBEX_SANDBOX_MODE="${from:-$mode}" \
     LIBEX_SANDBOX_AUDIBLE_BUDGET="$AUDIBLE_BUDGET"
 LIBEX_SANDBOX_COMPOSE=$(printf '%q ' "${DC[@]}")
 export LIBEX_SANDBOX_COMPOSE
 # No -l, no junit, no cache, no live log: each is a place a token could be written.
 set +e
 LIBEX_SANDBOX_TOKEN="$ingest_token" LIBEX_SANDBOX_SEED_TOKEN="$seed_token" \
-    "${HEAVY[@]}" python3 -m pytest tests/sandbox/ -m sandbox -p no:cacheprovider -o log_cli=false \
+    "${HEAVY[@]}" python3 -m pytest "${pytest_args[@]}" -m sandbox -p no:cacheprovider -o log_cli=false \
     --tb=short -rs 2>&1 | tee "$tmp/pytest.out"
 tests_status=${PIPESTATUS[0]}
 set -e
 failed=0
 ((tests_status == 0)) || { say "pytest exited $tests_status"; failed=1; }
 # A skip, or a test left out by the marker, would read as green without running.
-if grep -qE '[0-9]+ (skipped|deselected|xfailed|xpassed)' "$tmp/pytest.out"; then
+left_out='skipped|deselected|xfailed|xpassed'
+((partial)) && left_out='skipped|xfailed|xpassed'
+if grep -qE "[0-9]+ ($left_out)" "$tmp/pytest.out"; then
     say "pytest skipped or deselected tests"
     failed=1
 fi
@@ -385,7 +444,7 @@ mkdir -p "$applogs"
 chmod 700 "$applogs"
 "${DC[@]}" cp api:/app/logs/. "$applogs" >/dev/null
 say "app logs kept in $applogs"
-gateway=$("${D[@]}" network inspect libex-sandbox_default \
+gateway=$("${D[@]}" network inspect "${project}_default" \
     --format '{{range .IPAM.Config}}{{.Gateway}} {{end}}')
 mkdir "$tmp/patterns"
 pattern() { printf '%s\n' "$2" >"$tmp/patterns/$1"; }
@@ -408,7 +467,9 @@ done
 # Positive controls: a grep that finds nothing proves nothing unless the
 # things that should be logged are there.
 for want in 'Book entry complete' request_id SBXUA-; do
-    grep -rqF -- "$want" "$applogs" || { say "positive control missing: $want"; failed=1; }
+    grep -rqF -- "$want" "$applogs" && continue
+    say "positive control missing: $want$( ((partial)) && echo ' (partial run, not failing)')"
+    ((partial)) || failed=1
 done
 probes=$(cat "$applogs"/* | grep -cF 'Probed Audible listing' || true)
 say "Audible probes logged: $probes (a lower bound; budget $AUDIBLE_BUDGET)"

@@ -3,9 +3,9 @@
 # its own image, its own Postgres, its own compose project. Nothing here ever
 # talks to a server, a registry push, FTPS, or the real libex stack.
 #
-#   tests/sandbox/run.sh empty    [--log-level DEBUG] [--smoke]
+#   tests/sandbox/run.sh empty    [--log-level DEBUG] [--smoke] [--keep]
 #   tests/sandbox/run.sh snapshot --dump PATH --dump-sha256 HEX \
-#                                 --rollback-image REF@sha256:DIGEST [--log-level DEBUG] [--smoke]
+#                                 --rollback-image REF@sha256:DIGEST [--log-level DEBUG] [--smoke] [--keep]
 #
 # empty     a fresh volume, migrated from base by the image's entrypoint.
 # snapshot  a backup dump, fetched by hand into ~/libex-sandbox/ (0700 dir,
@@ -15,6 +15,11 @@
 #           same volume, upgrade again. The dump itself is only ever read,
 #           never moved or deleted: it may be the only copy.
 # --smoke   pre-flight, build, start, /health, teardown. No tests, no Audible.
+# --keep    once the stack is up, leave it and its volume up whatever happens
+#           next, skip the rollback rehearsal, and print the teardown command.
+#
+# Every run that reaches pytest copies the app's logs to
+# ~/libex-sandbox/applogs-<UTC timestamp>/ (0700) and keeps them.
 #
 # What pytest gets, and nothing more: LIBEX_SANDBOX_URL, _PROJECT, _COMPOSE
 # (the docker invocation as a shell-quoted string, no secret in it), _MODE,
@@ -47,11 +52,12 @@ compose_file="$here/compose.yml"
 mode=${1:-}
 [[ $mode == empty || $mode == snapshot ]] || die "usage: run.sh empty|snapshot [options]"
 shift
-log_level=INFO smoke=0 dump="" dump_sha="" rollback_image=""
+log_level=INFO smoke=0 keep=0 dump="" dump_sha="" rollback_image=""
 while (($#)); do
     case $1 in
         --log-level) log_level=${2:?}; shift 2 ;;
         --smoke) smoke=1; shift ;;
+        --keep) keep=1; shift ;;
         --dump) dump=${2:?}; shift 2 ;;
         --dump-sha256) dump_sha=${2:?}; shift 2 ;;
         --rollback-image) rollback_image=${2:?}; shift 2 ;;
@@ -90,11 +96,18 @@ D=(env -i "PATH=$PATH" "HOME=$HOME" docker --context default)
 DC=("${D[@]}" compose -p libex-sandbox -f "$compose_file" --env-file "$env_file")
 psql_() { "${DC[@]}" exec -T db psql -U libex -d libex -v ON_ERROR_STOP=1 -Atq "$@"; }
 
-image="" image_built=0 rollback_pulled=0
+image="" image_built=0 rollback_pulled=0 kept=0
 cleanup() {
     local status=$?
     trap - EXIT INT TERM
     set +e
+    if ((kept)); then
+        rm -rf "$tmp"
+        ((status == 0)) && say "PASS, kept up at $url" || say "FAIL ($status), kept up at $url"
+        say "tear down with: docker --context default compose -p libex-sandbox down -v --remove-orphans" \
+            "&& docker --context default image rm $image"
+        exit "$status"
+    fi
     if [[ -s $env_file ]]; then
         "${DC[@]}" down -v --remove-orphans >/dev/null 2>&1
     fi
@@ -337,6 +350,7 @@ fi
 "${DC[@]}" up -d --wait --wait-timeout 300
 health
 say "up at $url, /health 200"
+kept=$keep
 ((smoke)) && exit 0
 
 # ------------------------------------------------------------------- pytest
@@ -366,7 +380,11 @@ fi
 # Before teardown, while the logs still exist. The patterns are read from
 # files, never argv, and a hit is reported by label, never by value.
 "${DC[@]}" logs --no-color api db >"$tmp/compose.log" 2>&1
-"${DC[@]}" cp api:/app/logs "$tmp/applogs" >/dev/null
+applogs="$HOME/libex-sandbox/applogs-$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir -p "$applogs"
+chmod 700 "$applogs"
+"${DC[@]}" cp api:/app/logs/. "$applogs" >/dev/null
+say "app logs kept in $applogs"
 gateway=$("${D[@]}" network inspect libex-sandbox_default \
     --format '{{range .IPAM.Config}}{{.Gateway}} {{end}}')
 mkdir "$tmp/patterns"
@@ -382,7 +400,7 @@ for ip in $gateway; do pattern "gateway-$ip" "$ip"; done
 for f in "$tmp"/patterns/*; do
     # grep exits 1 for no match; 2 means a file was missing or unreadable,
     # which is not the same as clean.
-    counts=$(grep -rFc -f "$f" "$tmp/compose.log" "$tmp/applogs" "$tmp/pytest.out") && rc=0 || rc=$?
+    counts=$(grep -rFc -f "$f" "$tmp/compose.log" "$applogs" "$tmp/pytest.out") && rc=0 || rc=$?
     ((rc <= 1)) || { say "leak grep for ${f##*/} failed (exit $rc)"; failed=1; }
     hits=$(grep -v ':0$' <<<"$counts" || true)
     [[ -z $hits ]] || { say "leak: ${f##*/} found in: ${hits//$tmp\//}"; failed=1; }
@@ -390,16 +408,18 @@ done
 # Positive controls: a grep that finds nothing proves nothing unless the
 # things that should be logged are there.
 for want in 'Book entry complete' request_id SBXUA-; do
-    grep -rqF -- "$want" "$tmp/applogs" || { say "positive control missing: $want"; failed=1; }
+    grep -rqF -- "$want" "$applogs" || { say "positive control missing: $want"; failed=1; }
 done
-probes=$(cat "$tmp"/applogs/* | grep -cF 'Probed Audible listing' || true)
+probes=$(cat "$applogs"/* | grep -cF 'Probed Audible listing' || true)
 say "Audible probes logged: $probes (a lower bound; budget $AUDIBLE_BUDGET)"
 ((probes <= AUDIBLE_BUDGET)) || failed=1
 ((failed == 0)) || die "FAIL before the rollback rehearsal"
 
 # --------------------------------------------------------- rollback rehearsal
 
-if [[ $mode == snapshot ]]; then
+if [[ $mode == snapshot ]] && ((keep)); then
+    say "--keep: rollback rehearsal skipped"
+elif [[ $mode == snapshot ]]; then
     say "rollback rehearsal against $rollback_image"
     [[ $(psql_ -c "SELECT count(*) FROM pg_trigger WHERE tgname LIKE 'sbx\_%'") == 0 &&
         $(psql_ -c "SELECT count(*) FROM pg_proc WHERE proname LIKE 'sbx\_%'") == 0 ]] \

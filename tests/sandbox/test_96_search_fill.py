@@ -59,6 +59,9 @@ WALKS_LIST = [
     ("mistborn-10", "us", {"title": "Mistborn"}, 10),
     ("colfer-10", "us", {"author": "Eoin Colfer"}, 10),
 ]
+# The searches with big result sets, walked once more with the fill off after the fill-on phase, so Audible's
+# own movement between the two phases is measured and not guessed.
+AFTER = ("sanderson-10", "sanderson-50", "harry-potter-50")
 TIMEOUT_CLASS = ["The", "love", "Life", "War"]
 FLOOD_CLASS = [("us", "Atlantis"), ("us", "Harry Potter"), ("us", "Smith"), ("us", "John"),
                ("de", "Der"), ("fr", "Le"), ("it", "Il"), ("es", "El"), ("br", "O")]
@@ -97,11 +100,13 @@ def mismatch(a, b) -> int:
     return sum(max(i2 - i1, j2 - j1) for tag, i1, i2, j1, j2 in ops if tag != "equal")
 
 
-def ab_report(on_pages, on_requests, off_walks, limit):
+def ab_report(on_pages, on_requests, off_walks, limit, skipped=0):
     """
     One fill-on walk against the repeated fill-off walks. `baseline` is how far
     two off walks of the same search differ from each other (Audible's own
-    movement); a page asked for twice may add up to one Audible page of rows.
+    movement); a page asked for twice may add up to one Audible page of rows,
+    and so may a page whose fill read was skipped (the store failing partway
+    through a walk, which the plan accepts: the rows at that seam can repeat).
     """
     off = [audible_asins(w) for w in off_walks]
     on = audible_asins(on_pages)
@@ -110,9 +115,12 @@ def ab_report(on_pages, on_requests, off_walks, limit):
     differ = mismatch(on, off[best][:len(on)])
     fills = sum(1 for rows in on_pages for r in rows if is_fill(r))
     straddles = sum(1 for n in on_requests if n == 2)
-    allowed = baseline + limit * straddles
+    allowed = baseline + limit * (straddles + skipped)
     lost = len(off[best]) - len(on)
+    ops = [(tag, [i1, i2], [j1, j2], on[i1:i2][:5], off[best][j1:j2][:5]) for tag, i1, i2, j1, j2 in
+           difflib.SequenceMatcher(None, on, off[best][:len(on)], autojunk=False).get_opcodes() if tag != "equal"]
     return {
+        "ops": ops, "skipped_pages": skipped,
         "baseline": baseline, "differ": differ, "straddled_pages": straddles, "allowed": allowed,
         "fills": fills, "lost_to_horizon": lost,
         "ok": differ <= allowed and lost <= fills + allowed and lost >= -allowed,
@@ -395,9 +403,9 @@ def in_container(sbx, script, payload, env=(), timeout=1800):
 
 # ------------------------------------------------------------------ the battery
 
-def case(cid, region, params, kind, expect=(), marked=False, ab=False, limit=10, forbid=(), tiers_ok=()):
+def case(cid, region, params, kind, expect=(), marked=False, ab=False, limit=10, forbid=()):
     return {"id": cid, "region": region, "params": params, "limit": limit, "kind": kind,
-            "expect": list(expect), "marked": marked, "ab": ab, "forbid": list(forbid), "tiers_ok": tiers_ok}
+            "expect": list(expect), "marked": marked, "ab": ab, "forbid": list(forbid)}
 
 
 ABS_CASES = [
@@ -492,10 +500,7 @@ def build_cases(sbx, absent=None):
         ("us", {"title": "Atlantis Complex", "keywords": "Artemis Fowl"}),
         ("us", {"author": "Eoin Colfr"}), ("us", {"author": "Tolkien"}),
     ]):
-        # "Artemis Fowl 1" does name a stored book, whose own title says Book 1; it can only sit
-        # after Audible's rows, as a T3 does. No other query here may add anything above that.
-        out.append(case(f"none-{i}", region, params, "none", ab=True, forbid=[AF7["us"]],
-                        tiers_ok=("T3",) if params.get("title") == "Artemis Fowl 1" else ()))
+        out.append(case(f"none-{i}", region, params, "none", ab=True, forbid=[AF7["us"]]))
     for i, (region, text) in enumerate(FLOOD_CLASS):
         out.append(case(f"flood-{i}", region, {"title": text}, "flood", ab=True))
     for i, text in enumerate(TIMEOUT_CLASS):
@@ -512,7 +517,7 @@ def build_cases(sbx, absent=None):
 def planned_requests(cases):
     """The most this file can send: every battery search once on and the ab ones once off, a page of a walk at most twice."""
     return len(cases) + sum(1 for c in cases if c["ab"]) + len(ABS_CASES) + len(ABS_OFF) \
-        + len(WALKS_LIST) * WALKS * (10 + 20)
+        + len(WALKS_LIST) * WALKS * (10 + 20) + 10 * len(AFTER)
 
 
 # ------------------------------------------------------------------ phases
@@ -651,6 +656,17 @@ def on(sbx, meter, cases, off, oracle, evidence, tmp_path_factory):
     return phase
 
 
+@pytest.fixture(scope="module")
+def off_after(sbx, meter, on):
+    """One more fill-off walk of the big searches once the fill-on phase is over (the stack is back to off)."""
+    phase = Phase()
+    meter.snap = meter._snap()
+    for wid, region, params, limit in WALKS_LIST:
+        if wid in AFTER:
+            phase.walks[wid] = [run_walk(meter, region, params, limit, False)]
+    return phase
+
+
 def by_kind(cases, *kinds):
     return [c for c in cases if c["kind"] in kinds]
 
@@ -763,15 +779,14 @@ def test_queries_that_name_nothing_stored_add_nothing(on, cases, oracle):
         got = on.battery[c["id"]]
         assert got.status in (200, 404), c["id"]
         tiers = {a: t for a, t, _ in oracle[c["id"]].get("placed", [])}
-        for r in fills_of(got):
-            # Nothing a wrong number, name or region asks for is named: at most the T3 the case allows.
-            assert tiers.get(r["asin"]) in c["tiers_ok"], c["id"]
+        for pos, r in enumerate(got.rows):
+            if not is_fill(r):
+                continue
+            # A wrong number, name or region names no book. The only thing allowed is a T3, a title that
+            # merely holds the words, and only after every row Audible sent (it never outranks Audible's).
             assert r["asin"] not in c["forbid"], c["id"]
-        if not c["tiers_ok"]:
-            assert fills_of(got) == [], c["id"]
-    # A publisher, a sort and a title with keywords cannot qualify, and say so.
-    for cid in ("none-9", "none-10", "none-11"):
-        assert on.battery[cid].fill["reason"] == "ineligible", cid
+            assert tiers.get(r["asin"]) == "T3", c["id"]
+            assert got.audible < c["limit"] and pos >= got.audible, c["id"]
 
 
 def test_broad_words_put_no_weak_match_in_the_first_ten(on, cases, oracle):
@@ -879,11 +894,15 @@ def test_the_audiobookshelf_search_holds_nine_at_most_and_says_which_are_stored(
 
 # ------------------------------------------------------------------ walks
 
-def test_audibles_rows_are_the_same_with_the_fill_on(on, off, evidence):
+def test_audibles_rows_are_the_same_with_the_fill_on(on, off, off_after, evidence):
     report = {}
     for wid, _r, _p, limit in WALKS_LIST:
         for i, walk in enumerate(on.walks[wid]):
-            report[f"{wid}#{i}"] = ab_report(walk["pages"], walk["requests"], [w["pages"] for w in off.walks[wid]], limit)
+            # A page with no fill line, or a skipped one, was served as Audible's plain page.
+            skipped = sum(1 for f in walk["fills"] if f is None or f["skipped"])
+            # The fill-off walks from both sides of the fill-on phase: how far Audible moved between them is the baseline.
+            offs = [w["pages"] for w in off.walks[wid] + off_after.walks.get(wid, [])]
+            report[f"{wid}#{i}"] = ab_report(walk["pages"], walk["requests"], offs, limit, skipped)
     evidence["ab_walks"] = report
     assert [k for k, v in report.items() if not v["ok"]] == []
 

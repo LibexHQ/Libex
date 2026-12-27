@@ -40,6 +40,11 @@ services:
       - SEARCH_STORED_FILL_ENABLED=${LIBEX_SANDBOX_STORED_FILL:-false}
     volumes:
       - sandbox-logs:/app/logs
+    # Capped so the sandbox can't take the machine down with whatever else is
+    # running; memswap equal to mem means no swap on top. Sized for test_96:
+    # six workers plus six in-container flood processes, each importing the app.
+    mem_limit: 6g
+    memswap_limit: 6g
     depends_on:
       db:
         condition: service_healthy
@@ -58,6 +63,9 @@ services:
     image: postgres:16.16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     command: ["postgres", "-c", "max_connections=200"]
     shm_size: 1gb
+    # the last full test_96 battery passed with the db held to this.
+    mem_limit: 6g
+    memswap_limit: 6g
     environment:
       - POSTGRES_DB=libex
       - POSTGRES_USER=libex

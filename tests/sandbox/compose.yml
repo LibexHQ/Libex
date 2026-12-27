@@ -63,7 +63,8 @@ services:
     image: postgres:16.16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     command: ["postgres", "-c", "max_connections=200"]
     shm_size: 1gb
-    # the last full test_96 battery passed with the db held to this.
+    # Held to 6 GB with no swap on top, so a restored production dump under
+    # load can't push the shared machine into an OOM.
     mem_limit: 6g
     memswap_limit: 6g
     environment:

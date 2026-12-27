@@ -8,8 +8,8 @@ baseline: the off walks are repeated, so how much Audible's answer moves
 between identical requests is measured, and only a difference beyond that, plus
 what a page that was asked for twice can add, counts against the fill.
 
-Measurements are written to an untracked file and never asserted unless the
-plan gives a number. Audible requests are counted from the app's own log lines
+Measurements are written to an untracked file and never asserted unless a
+bound is specified for them. Audible requests are counted from the app's own log lines
 (this file keeps its own budget; see FILL_BUDGET), and no query text or ASIN is
 ever written to a log from here.
 
@@ -18,13 +18,10 @@ The fill is switched per run through LIBEX_SANDBOX_STORED_FILL in compose.yml (d
 
 # Standard library
 import concurrent.futures
-import difflib
-import itertools
 import json
 import os
 import re
 import time
-import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -33,17 +30,29 @@ from pathlib import Path
 # Third party
 import pytest
 
+from .fill_helpers import (
+    FILL_BUDGET,
+    UNSOLD,
+    Meter,
+    ab_report,
+    audible_asins,
+    first_page_problems,
+    fold,
+    is_fill,
+    mark,
+    mismatch,
+    p,
+    page_zero_noise,
+    placement_problems,
+    unsold,
+)
+
 pytestmark = pytest.mark.timeout(14400)
 
 FILL_VAR = "LIBEX_SANDBOX_STORED_FILL"
-# Searches this file may send in the whole run. The shared 120 in
-# run.sh covers the ingest probes; a battery with repeated walks needs more.
-FILL_BUDGET = int(os.environ.get("LIBEX_SANDBOX_SEARCH_FILL_BUDGET", "800"))
 WALKS = int(os.environ.get("LIBEX_SANDBOX_SEARCH_FILL_WALKS", "3"))
-UNSOLD = "NOT_AVAILABLE_FOR_PURCHASE"
 # What the oracle's own read can say when the machine is loaded: it has no answer.
 UNKNOWN = ("timeout", "read_failed")
-THROTTLED = re.compile(r"status_code: (429|403)|returned (429|403)")
 ASIN = re.compile(r"\b(?:B0[0-9A-Z]{8}|[0-9]{9}[0-9X])\b")
 
 AF7 = {"us": "B003XOCKIK", "ca": "B072P6PWB2", "uk": "B079WXZDSP", "au": "B01BB3VUQW", "de": "B079WWV3QC"}
@@ -65,188 +74,6 @@ AFTER = ("sanderson-10", "sanderson-50", "harry-potter-50")
 TIMEOUT_CLASS = ["The", "love", "Life", "War"]
 FLOOD_CLASS = [("us", "Atlantis"), ("us", "Harry Potter"), ("us", "Smith"), ("us", "John"),
                ("de", "Der"), ("fr", "Le"), ("it", "Il"), ("es", "El"), ("br", "O")]
-
-
-# ------------------------------------------------------------------ pure checks
-
-def unsold(row) -> bool:
-    """The row says Audible no longer sells it. Audible's own search returns some such rows."""
-    return row.get("productState") == UNSOLD
-
-
-def is_fill(row) -> bool:
-    """A row the store added: marked by `mark`, never by its state alone."""
-    return row.get("_fill") is True
-
-
-def mark(rows):
-    """
-    Marks the fills among a response's rows. A stored row leaves through the
-    stored copy's own shape and carries its `updatedAt`; a row Audible sent is
-    built from Audible's product and has none, whatever state it is in. That
-    tells them apart per row, with no help from the fill-off run or the plan.
-    """
-    for r in rows:
-        r["_fill"] = r.get("updatedAt") is not None
-
-
-def audible_asins(pages) -> list[str]:
-    return [r["asin"] for rows in pages for r in rows if not is_fill(r)]
-
-
-def mismatch(a, b) -> int:
-    """Rows that differ between two ASIN lists, counted from the larger side of each edit."""
-    ops = difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes()
-    return sum(max(i2 - i1, j2 - j1) for tag, i1, i2, j1, j2 in ops if tag != "equal")
-
-
-def ab_report(on_pages, on_requests, off_walks, limit, skipped=0):
-    """
-    One fill-on walk against the repeated fill-off walks. `baseline` is how far
-    two off walks of the same search differ from each other (Audible's own
-    movement); a page asked for twice may add up to one Audible page of rows,
-    and so may a page whose fill read was skipped (the store failing partway
-    through a walk, which the plan accepts: the rows at that seam can repeat).
-    """
-    off = [audible_asins(w) for w in off_walks]
-    on = audible_asins(on_pages)
-    baseline = max((mismatch(a, b) for a, b in itertools.combinations(off, 2)), default=0)
-    best = min(range(len(off)), key=lambda i: mismatch(on, off[i][:len(on)]))
-    differ = mismatch(on, off[best][:len(on)])
-    fills = sum(1 for rows in on_pages for r in rows if is_fill(r))
-    straddles = sum(1 for n in on_requests if n == 2)
-    allowed = baseline + limit * (straddles + skipped)
-    lost = len(off[best]) - len(on)
-    ops = [(tag, [i1, i2], [j1, j2], on[i1:i2][:5], off[best][j1:j2][:5]) for tag, i1, i2, j1, j2 in
-           difflib.SequenceMatcher(None, on, off[best][:len(on)], autojunk=False).get_opcodes() if tag != "equal"]
-    return {
-        "ops": ops, "skipped_pages": skipped,
-        "baseline": baseline, "differ": differ, "straddled_pages": straddles, "allowed": allowed,
-        "fills": fills, "lost_to_horizon": lost,
-        "ok": differ <= allowed and lost <= fills + allowed and lost >= -allowed,
-    }
-
-
-def placement_problems(rows, placed, limit, audible):
-    """
-    The fills on page 0 against where the planner puts them: anchor plus its
-    index in the merged list, with the anchors cut at the end of Audible's rows
-    when they run out before the page does (`audible` is how many it sent). A
-    fill is never first while Audible sent any, and a T3 never sits in the page
-    while Audible has rows to fill it.
-    """
-    end = audible if audible < limit else None
-    shown = {r["asin"] for r in rows if not is_fill(r)}
-    if shown & {a for a, _t, _n in placed}:
-        return []  # Audible sent a planned book itself, which shifts the rest
-    where = {a: (anchor if end is None else min(anchor, end)) + j for j, (a, _t, anchor) in enumerate(placed)}
-    predicted = {a: pos for a, pos in where.items() if pos < limit}
-    actual = {r["asin"]: i for i, r in enumerate(rows) if is_fill(r)}
-    tiers = {a: t for a, t, _n in placed}
-    problems = []
-    for asin, pos in actual.items():
-        if pos == 0 and audible > 0:
-            problems.append("a fill in slot 0")
-        if tiers.get(asin) == "T3" and pos < limit and end is None:
-            problems.append("a T3 fill in the first page")
-        if predicted.get(asin) != pos:
-            problems.append("a fill off its planned position")
-    problems += ["a planned fill missing" for a in predicted if a not in actual]
-    return problems
-
-
-def p(values, q):
-    values = sorted(values)
-    return values[min(len(values) - 1, int(q * len(values)))] if values else None
-
-
-def fold(text):
-    return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", text or "").casefold())
-
-
-# ------------------------------------------------------------------ the meter
-
-@dataclass
-class Got:
-    status: int
-    rows: list
-    requests: int
-    fill: dict | None
-    ms: float
-    audible: int = 0  # the rows Audible sent for it, from the app's own log line
-
-
-class Meter:
-    """One search at a time, a second apart, counted from the app's own log lines."""
-
-    SNAP = (
-        'L=$(cat /app/logs/* 2>/dev/null); '
-        'printf "%s\\n" "$L" | grep -cF "Requested Audible Search"; '
-        'printf "%s\\n" "$L" | grep -cE "status_code: (429|403)|returned (429|403)"; '
-        'printf "%s\\n" "$L" | grep -cF "Search stored fill"; '
-        'echo FILL; printf "%s\\n" "$L" | grep -F "Search stored fill" | sort | tail -n 1; '
-        'echo AUDIBLE; printf "%s\\n" "$L" | grep -F "Requested Audible Search" | sort | tail -n 2'
-    )
-
-    def __init__(self, sbx):
-        self.sbx, self.spent, self.last = sbx, 0, 0.0
-        self.snap = self._snap()
-
-    def _snap(self):
-        out = self.sbx.compose("exec", "-T", "api", "sh", "-c", self.SNAP).stdout.split("\n")
-        at = out.index("FILL")
-        end = out.index("AUDIBLE")
-        return int(out[0]), int(out[1]), int(out[2]), "".join(out[at + 1:end]), out[end + 1:]
-
-    @staticmethod
-    def parse(line):
-        found = re.search(r"\((region: .*)\)\s*$", line)
-        if not found:
-            return None
-        fields = {k: v for k, v in re.findall(r"(\w+): ([^,)]+)", found.group(1))}
-        for k, v in fields.items():
-            try:
-                fields[k] = float(v) if "." in v else int(v)
-            except ValueError:
-                pass
-        fields["skipped"] = "Search stored fill skipped" in line
-        return fields
-
-    def get(self, path, params, planned=1, expect_line=False) -> Got:
-        wait = 1.0 - (time.monotonic() - self.last)
-        if wait > 0:
-            time.sleep(wait)
-        if self.spent + planned > FILL_BUDGET:
-            pytest.exit(f"search budget {FILL_BUDGET} would be passed (spent {self.spent})", returncode=3)
-        before = self.snap
-        began = time.monotonic()
-        resp = self.sbx.http.get(path, params=params)
-        ms = (time.monotonic() - began) * 1000
-        time.sleep(0.4)  # the log queue drains a moment after the answer
-        after = self._snap()
-        for _ in range(4 if expect_line else 0):
-            if after[2] > before[2]:
-                break
-            time.sleep(0.5)
-            after = self._snap()
-        self.last, self.snap = time.monotonic(), after
-        self.spent += after[0] - before[0]
-        if after[1]:
-            pytest.exit("Audible throttled or refused (429/403); aborting the run", returncode=3)
-        fill = self.parse(after[3]) if after[2] > before[2] else None
-        sent = after[0] - before[0]
-        lines = [line for line in after[4] if line]
-        results = [int(m) for line in lines[-sent:] for m in re.findall(r"results: (\d+)", line)] if sent else []
-        body = resp.json() if resp.status_code == 200 else None
-        rows = body["matches"] if isinstance(body, dict) else (body or [])
-        return Got(resp.status_code, rows, sent, fill, ms, sum(results))
-
-    def search(self, region, params, limit=10, page=0, expect_line=False):
-        return self.get("/search", {"region": region, **params, "limit": limit, "page": page},
-                        planned=2 if page else 1, expect_line=expect_line)
-
-    def abs(self, region, params, expect_line=False):
-        return self.get(f"/{region}/search", params, planned=1, expect_line=expect_line)
 
 
 # ------------------------------------------------------------------ in-container scripts
@@ -605,7 +432,7 @@ def cases(sbx, evidence):
         if asin not in stored:
             absent.append(f"stored unsold {asin} {region}")
     built = [c for c in built if c["kind"] != "af7" or c["expect"][0] in stored]
-    # What the plan requires overall: a CJK case, an accented case, and enough dump titles.
+    # What the battery needs overall: a CJK case, an accented case, and enough dump titles.
     assert any(c["kind"] == "cjk-in" for c in built), "no CJK case could be built"
     assert any(c["id"].startswith("accent-") for c in built), "no accented case could be built"
     assert len(by_kind(built, "must")) >= 25, "too few dump titles to ask for"
@@ -623,7 +450,7 @@ def oracle(sbx, cases):
                 for cid, r, prm, _ in ABS_CASES]
     payload += [{"id": f"walk:{wid}", "region": r, "params": prm} for wid, r, prm, _ in WALKS_LIST]
     answers = in_container(sbx, ORACLE, payload)
-    # A read that timed out is asked again, warm: the plan is what marks a fill.
+    # A read that timed out is asked again, warm: its answer is what tells a fill's rows from Audible's.
     for _ in range(3):
         again = [c for c in payload if answers[c["id"]].get("skip") in UNKNOWN]
         if not again:
@@ -691,7 +518,7 @@ def test_the_dump_is_the_production_one_and_unsold_rows_marked_buyable_are_count
     evidence["unsold_and_buyable_by_region"] = per
     evidence["unsold_total"] = sum(v[0] for v in per.values())
     evidence["unsold_with_is_buyable_true"] = sum(v[1] for v in per.values())
-    # 204,252 on the 2026-12-22 dump: a near-empty table means the restore did not carry the data.
+    # A near-empty table would mean the restore did not carry the data.
     assert evidence["unsold_total"] > 100_000
     assert set(per) <= set(REGIONS)
 
@@ -845,20 +672,24 @@ def test_fills_sit_where_the_planner_puts_them(on, cases, oracle):
     assert checked > 10
 
 
-def test_the_rows_marked_as_fills_are_the_count_the_app_logged(on):
+def test_the_rows_marked_as_fills_are_the_count_the_app_logged(on, evidence):
     pages = [(g.rows, g.fill) for g in list(on.battery.values()) + list(on.abs.values())]
     pages += [(rows, f) for ws in on.walks.values() for w in ws for rows, f in zip(w["pages"], w["fills"])]
-    checked = 0
+    checked = unlogged = 0
     for rows, line in pages:
-        if line and not line["skipped"]:
+        if not line:
+            unlogged += 1  # the meter found no fill line for the request: counted, never skipped over
+        elif not line["skipped"]:
             assert sum(1 for r in rows if is_fill(r)) == line["on_page"], line
             # Only an unsold book is ever stored into a page.
             assert all(unsold(r) for r in rows if is_fill(r)), line
             checked += 1
-        elif line:
+        else:
             # A search the fill skipped carries none, whatever Audible's own rows say.
             assert not [r for r in rows if is_fill(r)], line
+    evidence["pages_without_a_fill_line"] = unlogged
     assert checked > 100
+    assert unlogged <= 0.05 * len(pages)
 
 
 def test_cjk_constants_hold_on_real_titles(on, cases, evidence):
@@ -907,15 +738,21 @@ def test_audibles_rows_are_the_same_with_the_fill_on(on, off, off_after, evidenc
     assert [k for k, v in report.items() if not v["ok"]] == []
 
 
-def test_the_first_page_matches_audibles_own_within_its_noise(on, off, cases, evidence):
-    noise = max((r["baseline"] for r in evidence["ab_walks"].values()), default=0)
-    worst = {}
+def test_the_first_page_matches_audibles_own_within_its_noise(on, off, off_after, cases, evidence):
+    # One adjacent swap is two rows; beyond that, the first page's own movement between the repeated
+    # fill-off walks of the same searches (a whole walk's baseline is no bound for one page).
+    noise = max((page_zero_noise(off.walks[w] + off_after.walks.get(w, [])) for w in off.walks), default=0)
+    bound = max(2, noise)
+    evidence["page_zero_bound"] = bound
+    worst, bad = {}, []
     for c in cases:
         if c["id"] in off.battery and off.battery[c["id"]].status == 200 and on.battery[c["id"]].status == 200:
             a = audible_asins([on.battery[c["id"]].rows])
             worst[c["id"]] = mismatch(a, audible_asins([off.battery[c["id"]].rows])[:len(a)])
+            if first_page_problems(on.battery[c["id"]].rows, off.battery[c["id"]].rows, bound):
+                bad.append(c["id"])
     evidence["page_zero_mismatch"] = worst
-    assert [k for k, v in worst.items() if v > max(2, noise)] == []
+    assert bad == []
 
 
 def test_requests_per_page_edges_and_the_end_of_a_small_set(on, off, evidence):
@@ -1020,8 +857,9 @@ def test_candidate_reads_stay_correct_from_one_to_sixty_at_once(sbx, evidence):
     # The index the reads are built for is the one they use.
     assert int(sbx.psql(used)) > before
     # No class answers wrongly at any level; a read that fails or times out is counted, not a wrong answer.
-    for cls, levels in result["classes"].items():
-        for n, row in levels.items():
+    # Only the classes with an expected or forbidden book can read a wrong answer; the rest are timed.
+    for cls in (c["id"] for c in BENCH_CLASSES if c.get("expect") or c.get("absent")):
+        for n, row in result["classes"][cls].items():
             assert row["wrong"] == 0, (cls, n)
     for cls in ("selective", "wrong"):
         one = result["classes"][cls]["1"]
@@ -1069,7 +907,7 @@ def test_a_flood_of_timeout_class_searches_does_not_slow_stored_reads(sbx, evide
     summary["flood_off_outcomes"] = [r["outcomes"] for r in off_results]
     evidence["flood_bench"] = summary
     assert min(summary[k]["n"] for k in ("idle", "flood_off", "flood_on")) >= 50
-    # The plan names no number for "material"; this is twice the off flood's p95 and 100 ms more.
+    # No threshold is specified for a material slowdown; the bar is twice the off flood's p95 and more than 100 ms above it.
     on95, off95 = summary["flood_on"]["p95"], summary["flood_off"]["p95"]
     assert not (on95 > 2 * off95 and on95 - off95 > 100), (on95, off95)
     # The flood reached the fill when it was on and never when it was off.

@@ -110,8 +110,12 @@ def placement_problems(rows, placed, limit, audible):
 
 
 def page_zero_noise(off_walks):
-    """How far Audible's own first page moves between repeated fill-off reads of one search."""
-    firsts = [audible_asins(w[:1]) for w in off_walks if w]
+    """
+    How far Audible's own first page moves between repeated fill-off walks of
+    one search. Each walk is what `run_walk` returns: a dict whose "pages" holds
+    the rows of every page served.
+    """
+    firsts = [audible_asins(w["pages"][:1]) for w in off_walks if w["pages"]]
     return max((mismatch(a, b) for a, b in itertools.combinations(firsts, 2)), default=0)
 
 

@@ -51,12 +51,20 @@ def test_first_page_accepts_real_noise_and_rejects_a_three_row_swap():
     assert first_page_problems(page("jihgfedcba"), off, 2)
 
 
-def test_page_zero_noise_is_read_from_repeated_off_reads_of_one_search():
-    same = [[page("abcdefghij")], [page("abcdefghij")]]
+def walk(*pages):
+    """A walk as run_walk returns it."""
+    return {"pages": list(pages), "requests": [1] * len(pages), "fills": [None] * len(pages), "end": 200}
+
+
+def test_page_zero_noise_is_read_from_repeated_off_walks_of_one_search():
+    same = [walk(page("abcdefghij"), page("klmnopqrst")), walk(page("abcdefghij"), page("klmnopqrst"))]
     assert page_zero_noise(same) == 0
-    moved = [[page("abcdefghij")], [page("abcdefghji")]]
+    # Only the first page counts: the second page moving is not first-page noise.
+    assert page_zero_noise([walk(page("abcdefghij"), page("klm")), walk(page("abcdefghij"), page("zzz"))]) == 0
+    moved = [walk(page("abcdefghij")), walk(page("abcdefghji")), walk(page("abcdefghij"))]
     assert page_zero_noise(moved) == 2
-    assert page_zero_noise([[page("abc")]]) == 0
+    assert page_zero_noise([walk(page("abc"))]) == 0
+    assert page_zero_noise([walk(), walk(page("abc"))]) == 0  # a walk that served nothing
 
 
 def test_ab_report_passes_clean_walks_and_refuses_lost_dropped_and_reordered_rows():
@@ -88,3 +96,8 @@ def test_placement_follows_the_planned_positions_and_audibles_row_count():
     # A planned fill missing from the page, and one off its position.
     assert placement_problems([row("a"), row("b"), row("c")], [["F", "T2", 2]], 10, 10)
     assert placement_problems([row("a"), row("F", True), row("b")], [["F", "T2", 2]], 10, 10)
+
+
+def test_a_planned_book_audible_sent_itself_is_not_held_to_the_plan():
+    # Audible's own copy of a planned book shifts the rest, so the position check stands down.
+    assert placement_problems([row("a"), row("F"), row("b")], [["F", "T2", 2]], 10, 10) == []

@@ -30,7 +30,8 @@ from pathlib import Path
 # Third party
 import pytest
 
-from .fill_helpers import (
+# Local
+from tests.sandbox.fill_helpers import (
     FILL_BUDGET,
     UNSOLD,
     Meter,
@@ -687,6 +688,7 @@ def test_the_rows_marked_as_fills_are_the_count_the_app_logged(on, evidence):
         else:
             # A search the fill skipped carries none, whatever Audible's own rows say.
             assert not [r for r in rows if is_fill(r)], line
+    # The meter waits for a late log line on every fill-on request (expect_line), so a page with none is rare.
     evidence["pages_without_a_fill_line"] = unlogged
     assert checked > 100
     assert unlogged <= 0.05 * len(pages)
@@ -740,18 +742,21 @@ def test_audibles_rows_are_the_same_with_the_fill_on(on, off, off_after, evidenc
 
 def test_the_first_page_matches_audibles_own_within_its_noise(on, off, off_after, cases, evidence):
     # One adjacent swap is two rows; beyond that, the first page's own movement between the repeated
-    # fill-off walks of the same searches (a whole walk's baseline is no bound for one page).
+    # fill-off walks (before and after the fill-on phase) of the walked searches. A whole walk's baseline
+    # is no bound for one page, and a second fill-off read of every battery search would not fit the budget.
     noise = max((page_zero_noise(off.walks[w] + off_after.walks.get(w, [])) for w in off.walks), default=0)
     bound = max(2, noise)
     evidence["page_zero_bound"] = bound
-    worst, bad = {}, []
+    worst, bad, compared = {}, [], 0
     for c in cases:
         if c["id"] in off.battery and off.battery[c["id"]].status == 200 and on.battery[c["id"]].status == 200:
             a = audible_asins([on.battery[c["id"]].rows])
             worst[c["id"]] = mismatch(a, audible_asins([off.battery[c["id"]].rows])[:len(a)])
+            compared += 1
             if first_page_problems(on.battery[c["id"]].rows, off.battery[c["id"]].rows, bound):
                 bad.append(c["id"])
     evidence["page_zero_mismatch"] = worst
+    assert compared >= 30, compared
     assert bad == []
 
 
@@ -907,7 +912,7 @@ def test_a_flood_of_timeout_class_searches_does_not_slow_stored_reads(sbx, evide
     summary["flood_off_outcomes"] = [r["outcomes"] for r in off_results]
     evidence["flood_bench"] = summary
     assert min(summary[k]["n"] for k in ("idle", "flood_off", "flood_on")) >= 50
-    # No threshold is specified for a material slowdown; the bar is twice the off flood's p95 and more than 100 ms above it.
+    # A material slowdown is a p95 more than twice the off flood's and more than 100 ms above it.
     on95, off95 = summary["flood_on"]["p95"], summary["flood_off"]["p95"]
     assert not (on95 > 2 * off95 and on95 - off95 > 100), (on95, off95)
     # The flood reached the fill when it was on and never when it was off.

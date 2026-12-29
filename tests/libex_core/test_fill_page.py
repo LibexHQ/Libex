@@ -337,6 +337,35 @@ async def test_every_reason_the_reader_skips_is_logged_and_gives_the_plain_page(
         assert (skipped[0].region, skipped[0].page, skipped[0].limit, skipped[0].mode) == ("us", page, 10, "person")
 
 
+async def test_a_candidate_read_that_failed_is_a_skipped_fill_and_never_a_successful_empty_one(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="libex")
+
+    async def broken(session, *args, **kwargs):
+        raise DBAPIError("SELECT 1", {}, Exception(SENTINEL))
+
+    class Session:
+        async def close(self):
+            pass
+
+        async def rollback(self):
+            pass
+
+    class Store:
+        @asynccontextmanager
+        async def session(self):
+            yield Session()
+
+    monkeypatch.setattr(reader, "fill_person_candidates", broken)
+    read_person, _ = _fill.stored_reads(Store(), QUERY, "us")
+    audible = rows("A", 30)
+    got = served(await run(FakeAudible(audible), read=read_person))
+    assert got == plain(audible, 0, 10)
+    skipped = records(caplog, "Search stored fill skipped")
+    assert len(skipped) == 1 and (skipped[0].reason, skipped[0].error_type) == ("error", "RuntimeError")
+    assert records(caplog, "Search stored fill") == []
+    assert SENTINEL not in caplog.text
+
+
 async def test_a_failed_read_is_the_plain_page_and_an_empty_one_is_too(caplog):
     caplog.set_level(logging.INFO, logger="libex")
 
@@ -392,6 +421,45 @@ async def test_an_unexpected_failure_is_a_warning_and_a_timeout_or_a_skip_is_not
 # ============================================================
 # The request counter
 # ============================================================
+
+STORED = [f"S{i:04d}" for i in range(30)]
+
+
+def stored_scan():
+    return FillScan([candidate(a, f"Title {i}") for i, a in enumerate(STORED)])
+
+
+async def test_an_empty_page_with_no_total_is_settled_by_the_page_below_before_fills_are_placed():
+    audible = rows("A", 10)
+    fake = FakeAudible(audible, total=None)
+    got = [a for _, a in served(await run(fake, page=2, scan=stored_scan()))]
+    assert {0, 1} <= {r[0] for r in fake.requests}
+    assert len(fake.requests) <= 3
+    # Audible's rows end at 10, so page 2 carries stored matches 10-19 and
+    # never the 0-9 that page 1 already ended on.
+    assert got == STORED[10:20] and got != STORED[0:10]
+
+
+async def test_walking_pages_past_the_end_of_audible_with_no_total_repeats_no_stored_match_and_misses_none():
+    audible = rows("A", 10)
+    seen = []
+    for page in (0, 1, 2):
+        seen += [a for kind, a in served(await run(FakeAudible(audible, total=None), page=page, scan=stored_scan())) if kind == "fill"]
+    # Audible's ten rows are on the first pages; of the stored ones, 0-19 are
+    # all there is room for, each shown once.
+    assert len(seen) == len(set(seen)) and seen == STORED[:20]
+
+
+@pytest.mark.parametrize("page", [1, 2])
+async def test_an_empty_audible_with_no_total_is_not_guessed_at_and_gives_the_plain_page(caplog, page):
+    caplog.set_level(logging.INFO, logger="libex")
+    fake = FakeAudible([], total=None)
+    assert served(await run(fake, page=page, scan=stored_scan())) == []
+    assert len(fake.requests) <= 3
+    skipped = records(caplog, "Search stored fill skipped")
+    assert len(skipped) == 1 and skipped[0].reason == "requests"
+    assert records(caplog, "Search stored fill") == []
+
 
 async def test_a_plan_that_needs_a_third_request_degrades_to_the_plain_page(monkeypatch, caplog):
     audible = rows("A", 80)

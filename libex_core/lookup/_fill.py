@@ -74,7 +74,7 @@ AUDIBLE = "audible"
 FILL = "fill"
 
 FetchPage = Callable[[int], Awaitable[tuple[list[dict[str, Any]], int | None]]]
-ReadCandidates = Callable[[], "Awaitable[FillScan | None]"]
+ReadCandidates = Callable[[], "Awaitable[FillScan]"]
 HydrateFills = Callable[["list[FillCandidate]"], Awaitable[list[dict[str, Any]]]]
 
 
@@ -294,7 +294,11 @@ class _Run:
         any total. An empty page only says they end at or before it, so the
         total, when there is one, says where. Failing both, the total of the
         last page fetched, clamped to ten pages so that a large one that
-        drifts never reaches placement. Never before a row that was seen."""
+        drifts never reaches placement. Never before a row that was seen.
+
+        An empty page with no total, past the first, with the page below it not
+        held full, says only that they end at or before it: that is not an
+        end, and is left out (see `end_unknown`)."""
         if not self.pages:
             return None
         limit = self.limit
@@ -302,12 +306,24 @@ class _Run:
         ends = []
         for k, (rows, total) in self.pages.items():
             if len(rows) < limit:
+                if self._unknown(k):
+                    continue
                 end = k * limit + len(rows)
                 ends.append(min(end, total) if not rows and total is not None else end)
         if ends:
             return max(min(ends), seen)
         total = self.pages[max(self.pages)][1]
         return None if total is None else max(min(total, TOTAL_CLAMP_PAGES * limit), seen)
+
+    def _unknown(self, k: int) -> bool:
+        rows, total = self.pages[k]
+        below = self.pages.get(k - 1)
+        return not rows and total is None and k > 0 and (below is None or len(below[0]) < self.limit)
+
+    def end_unknown(self) -> bool:
+        """Whether an empty page with no total leaves where Audible's rows end
+        open. Fetching the page below it settles it, unless that is empty too."""
+        return any(self._unknown(k) for k in self.pages)
 
     def audible_rows(self, first: int, last: int) -> list[dict[str, Any]]:
         rows = []
@@ -369,7 +385,7 @@ async def fill_page(
     `fetch_page(k)` returns Audible's raw page k at `limit` and the total it
     reported (None when unknown) and raises when Audible fails; a page Audible
     says has nothing is `([], None)`. `read_candidates()` returns the reader's
-    FillScan, or None for a read that failed; `hydrate(fills)` returns the full
+    FillScan, and raises for a read that failed; `hydrate(fills)` returns the full
     records of the fills on the page. Page 0 reads the candidates while Audible
     answers; a later page reads them first, because the plan depends on them.
 
@@ -445,6 +461,14 @@ async def _merged_page(
     await run.fetch(plan.pages or ((run.page,) if plan.fills and not run.pages else ()), allowed=MAX_PLANNED_REQUESTS)
     plan = plan_page(anchors, run.page, run.limit, run.end(), size)
     await run.fetch(plan.pages, allowed=MAX_PLANNED_REQUESTS)
+    if run.end_unknown():
+        # Only an upper bound on the end is known. The page below settles it
+        # when it is held full or short; one still unsettled after that, or
+        # one the budget cannot reach, keeps the fill from guessing.
+        await run.fetch([k - 1 for k in run.pages if run._unknown(k) and k - 1 not in run.pages], allowed=MAX_PLANNED_REQUESTS)
+        if run.end_unknown():
+            raise _TooManyRequests
+        plan = plan_page(anchors, run.page, run.limit, run.end(), size)
     audible = run.audible_rows(plan.first_row, plan.end_row)
     # A fill Audible also returned on this page stays where Audible put it.
     shown = {row.get("asin") for row in audible}
@@ -508,9 +532,9 @@ def stored_reads(
 ) -> "tuple[ReadCandidates, HydrateFills]":
     """The two reads of a fill from a LocalStore, each in a session of its own
     that nothing else shares. A session that ran a statement the server
-    cancelled is rolled back before it is let go, and a read that failed
-    answers None, as every stored read does: a broken store never turns a
-    search into an error."""
+    cancelled is rolled back before it is let go. A read that failed raises,
+    which the fill catches and skips: a broken store never turns a search into
+    an error."""
     from sqlalchemy.exc import DBAPIError
 
     from libex_core.storage.read import search as reader
@@ -530,7 +554,10 @@ def stored_reads(
 
     async def read_candidates() -> "FillScan | None":
         scan = await _store._read(store, "search fill", read_one, _FAILED)
-        return None if scan is _FAILED else scan
+        if scan is _FAILED:
+            # Raised, so the fill's own bounding notes the skip and its class.
+            raise RuntimeError("the candidates could not be read")
+        return scan
 
     async def hydrate(fills: "list[FillCandidate]") -> list[dict[str, Any]]:
         async def read(session: Any) -> list[dict[str, Any]]:

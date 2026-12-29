@@ -514,7 +514,8 @@ async def test_any_other_database_error_is_a_failed_read_and_each_read_has_a_ses
     monkeypatch.setattr(reader, "fill_title_candidates", broken)
     monkeypatch.setattr(reader, "fill_person_candidates", person)
     read_title, _ = _fill.stored_reads(store, TITLE_QUERY, "us")
-    assert await read_title() is None
+    with pytest.raises(RuntimeError):
+        await read_title()
     assert [s.rolled_back for s in store.sessions] == [0] and store.sessions[0].closed
     read_person, _ = _fill.stored_reads(store, QUERY, "us")
     assert (await read_person()).candidates[0].asin == "B0PERSON01"

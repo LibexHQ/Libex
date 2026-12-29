@@ -305,7 +305,8 @@ def test_the_end_reads_a_total_only_as_far_as_ten_pages_and_never_before_a_row_s
     assert run_with({0: (10, None)}) is None
     assert run_with({0: (10, 10_000), 1: (4, 10_000)}) == 14   # a short page is the end whatever the total says
     assert run_with({2: (0, 25)}) == 20 and run_with({2: (0, 7)}) == 7   # an empty page: the total, when it is less
-    assert run_with({2: (0, None)}) == 20
+    assert run_with({2: (0, None)}) is None            # only an upper bound: not an end
+    assert run_with({1: (10, None), 2: (0, None)}) == 20 and run_with({0: (0, None)}) == 0
     assert run_with({}) is None
 
 

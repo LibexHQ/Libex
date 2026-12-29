@@ -561,7 +561,7 @@ def stored_reads(
             await session.rollback()
             return reader.FillScan([], "timeout")
 
-    async def read_candidates() -> "FillScan | None":
+    async def read_candidates() -> "FillScan":
         scan = await _store._read(store, "search fill", read_one, _FAILED)
         if scan is _FAILED:
             # Raised, so the fill's own bounding notes the skip and its class.

@@ -89,8 +89,10 @@ async def one(c):
     if q is None:
         return {"skip": skip}
     read, _ = S._fill.stored_reads(S._FillSessions(), q, c["region"])
-    scan = await read()
-    if scan is None:
+    try:
+        scan = await read()
+    except RuntimeError:
+        # a failed store read raises this; it is the read_failed the host retries
         return {"skip": "read_failed"}
     if scan.skipped:
         return {"skip": scan.skipped}
@@ -126,10 +128,12 @@ async def read(c):
     q, _ = S._fill.fill_query(**c["params"])
     r, _ = S._fill.stored_reads(S._FillSessions(), q, c["region"])
     began = time.monotonic()
-    scan = await r()
+    try:
+        scan = await r()
+    except RuntimeError:
+        # a failed store read raises this; it is counted as failed and the run carries on
+        return (time.monotonic() - began) * 1000, "failed", True
     ms = (time.monotonic() - began) * 1000
-    if scan is None:
-        return ms, "failed", True
     if scan.skipped:
         return ms, scan.skipped, True
     placed = {p.candidate.asin for p in T.place(T.rank(q.text, scan.candidates, cjk=q.cjk))}

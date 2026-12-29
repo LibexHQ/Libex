@@ -133,6 +133,18 @@ how long the query text was, how a compound query was split into segments, how
 long Audible took, and how many results came back. They never record the text
 itself.
 
+`/search` and `/{region}/search` can also add books from Libex's own database
+that Audible still lists but no longer sells. They do this only when I have
+turned on a setting for it (`SEARCH_STORED_FILL_ENABLED`), which is off by
+default. With it on, your search text is also matched against the database.
+It is used for that query and is not stored. Each such search writes one more
+line (two if the stored books could not be placed on the page): whether the
+database was searched or skipped and why, the region, page and limit, whether
+the match was on the title or keywords or only on an author or narrator, how
+many stored books matched and how many were added, how many requests went to
+Audible, how long the database search took and, if it failed, the kind of
+error. It never records the search text or which books matched.
+
 Audible does receive your search terms, because a search cannot be answered
 without asking it. See [Who receives data](#who-receives-data).
 
@@ -616,11 +628,13 @@ The library is built around preventing that from happening by accident:
     none of this library's migration records, a hosted Libex database
     included, is refused and left untouched. Only the explicit upgrade step
     changes the tables.
-  - **Searching the store.** With a store, a series search, and a quick
-    search that is split into an author and a title, also look in the store
-    using the words searched for. The words are used for that query and are
-    not written to the store. A PostgreSQL server's own logs are configured
-    by whoever runs it, and can record the queries it receives.
+  - **Searching the store.** With a store, a series search, a quick search
+    that is split into an author and a title, and a catalog search or
+    Audiobookshelf-shaped search given `stored_fill=True` (`--stored-fill` on
+    the command line), also look in the store using the words searched for.
+    The words are used for that query and are not written to the store. A
+    PostgreSQL server's own logs are configured by whoever runs it, and can
+    record the queries it receives.
   - **Deleting it.** The library has no function that deletes a store or what
     it holds about books, authors or series. The one delete it offers,
     `delete_walk_result`, removes a single record of a series' or an author's
@@ -707,6 +721,7 @@ The library is built around preventing that from happening by accident:
   From the lookup functions:
   - a completed lookup (info): region, how long Audible took and, except for a single chapters, series or author lookup or an author search, counts of what was asked for and what came back, including, for books, how many were answered from the store; for a search, the names of the fields searched; for a quick search, the length of the text and, when a compound query was split, how many parts it made; for an author's books by ASIN, the author ASIN, how each of the two ways of finding them went, and whether the list is whole; for new releases and coming soon, the number of days and the category ID, if one was given;
   - an author's books by name that stopped before a confirmed end (info): region, why it stopped, pages fetched, books found;
+  - a catalog or Audiobookshelf-shaped search with `stored_fill` and a store (info, or warning when reading the store failed unexpectedly): whether the store was searched or skipped and why, region, page, limit, whether the match was on the title or keywords or only on an author or narrator, how many stored books matched and how many were added, how many requests went to Audible, how long the store search took, and the kind of error where one occurred; plus an error line with region, page, limit and, where it applies, the number of requests to Audible, when the stored books could not be placed on the page;
   - a lookup Audible only partly answered (warning): region, counts, and the kind of error where one occurred, including how many identifiers were skipped for not being ASINs; for an author's books by ASIN, also the author ASIN and the error messages from the parts that failed;
   - a book in Audible's answer that could not be read (warning): its ASIN, region and the kind of error; for a search, a single line with how many results there were, how many could not be read and their ASINs; for a new releases or coming soon scan, the same line for each page of results that had one;
   - Audible unavailable (warning, or error for a book or narrator search, a quick search, or a new releases or coming soon scan): region; except for a book lookup, the kind of error; except for a book lookup, a book or narrator search, a quick search or an author's books by ASIN, Audible's status where there was one; for a chapters, series, series' books, author or author's books lookup, the ASIN asked for, and for an author's books by ASIN, the error messages from the parts that failed and whether reading the store failed; for a search for a series or an author, or for an author's books by name, the length of the name; for new releases and coming soon, the category ID.
@@ -737,9 +752,9 @@ The library is built around preventing that from happening by accident:
   From the caller, these records take the region, the looked-up title, series
   or author ASIN, the names of searched fields, the length of quick-search
   text or of a searched name, the number of days and the category ID
-  browsed, and how many items were asked for. Search text, and any name
-  searched for, are never logged: query parameters, where they would appear,
-  are left out, a looked-up ASIN is logged only once it has been checked to
+  browsed, the page of a search, and how many items were asked for. Search
+  text, and any name searched for, are never logged: query parameters,
+  where they would appear, are left out, a looked-up ASIN is logged only once it has been checked to
   be one, a category ID only once it has been checked to be a number, and in
   the records from Audible's answers any ASIN, name or value not shaped like
   an ASIN or a short catalogue entry is logged as `REDACTED`. Most local-store

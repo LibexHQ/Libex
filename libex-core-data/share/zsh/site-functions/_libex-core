@@ -200,6 +200,7 @@ _libex-core() {
                         '--keywords[keywords to match anywhere]' \
                         '--query[stands in for the title when none is given]' \
                         '--sort-by[the sort order, using the name Audible gives it]' \
+                        '--stored-fill[also add the stored books Audible no longer sells, where the search names them, needs a local store]' \
                         '--limit[results per page, 1 to 50, default 10]' \
                         '--page[page of results to return, counting from 0 to 9, default 0]' \
                         '--region[the Audible marketplace to ask, default us]:region:(us uk ca au de fr it es jp in br)'
@@ -219,6 +220,7 @@ _libex-core() {
                                 '--query[stands in for the title]' \
                                 '--author[name of the author]' \
                                 '--keywords[keywords to match anywhere]' \
+                                '--stored-fill[also add the stored books Audible no longer sells, where the search names them, needs a local store]' \
                                 '--region[the Audible marketplace to ask, default us]:region:(us uk ca au de fr it es jp in br)' \
                                 '1:command:(search)'
                             ;;

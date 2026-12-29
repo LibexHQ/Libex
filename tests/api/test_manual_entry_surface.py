@@ -79,7 +79,7 @@ async def test_bulk_books_gain_exactly_the_key_and_read_false(async_client):
 
 
 async def test_search_gains_exactly_the_key_and_reads_false(async_client):
-    with patch("app.api.routes.search.router.search", new_callable=AsyncMock) as mock:
+    with patch("app.api.routes.search.router.search_with_stored_fill", new_callable=AsyncMock) as mock:
         mock.return_value = [_live()]
         body = (await async_client.get("/search?title=Delisted")).json()
     assert set(body[0]) == SURFACE_KEYS

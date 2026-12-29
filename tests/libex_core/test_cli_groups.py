@@ -390,7 +390,7 @@ def test_fish_abs_leaves_keep_their_own_flags_and_never_the_top_level_only_ones(
 def test_every_top_level_search_row_is_conditioned_on_abs_not_being_named():
     prefixes = ("-n '__fish_seen_subcommand_from search;", "-n '__fish_seen_subcommand_from quick-search;")
     rows = [row for row in _fish_lines() if any(p in row for p in prefixes)]
-    assert len(rows) == 13  # search: help, nine options, region; quick-search: help, region
+    assert len(rows) == 14  # search: help, ten options, region; quick-search: help, region
     for row in rows:
         word = "quick-search" if "from quick-search;" in row else "search"
         assert f"; and not __fish_seen_subcommand_from {_holders(word)}'" in row, row

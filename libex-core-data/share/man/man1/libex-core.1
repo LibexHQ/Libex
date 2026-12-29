@@ -361,6 +361,9 @@ stands in for the title when none is given
 \fB\-\-sort\-by\fR
 the sort order, using the name Audible gives it
 .TP
+\fB\-\-stored\-fill\fR
+also add the stored books Audible no longer sells, where the search names them, needs a local store
+.TP
 \fB\-\-limit\fR
 results per page, 1 to 50, default 10
 .TP
@@ -385,7 +388,7 @@ the Audible marketplace to ask, default us
 .SS abs search
 \fBlibex\-core abs search\fR
 .PP
-Print up to five matches as JSON. \-\-query stands in for \-\-title.
+Print the matches as JSON, five at most, or up to nine with \-\-stored\-fill. \-\-query stands in for \-\-title.
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 show this help message and exit
@@ -401,6 +404,9 @@ name of the author
 .TP
 \fB\-\-keywords\fR
 keywords to match anywhere
+.TP
+\fB\-\-stored\-fill\fR
+also add the stored books Audible no longer sells, where the search names them, needs a local store
 .TP
 \fB\-\-region\fR
 the Audible marketplace to ask, default us

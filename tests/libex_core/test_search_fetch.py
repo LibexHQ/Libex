@@ -11,6 +11,7 @@ network.
 # Standard library
 import ast
 import inspect
+import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,6 +30,7 @@ from libex_core.audible.search import (
     SEARCH_SUGGESTIONS_PATH,
     _generate_session_id,
     build_search_params,
+    fetch_search_page,
     fetch_search_products,
     fetch_suggestion_asins,
 )
@@ -206,6 +208,87 @@ async def test_fetch_search_products_propagates_failures_from_get(exc):
     with pytest.raises(type(exc)) as raised:
         await fetch_search_products(get, "us", {})
     assert raised.value is exc
+
+
+def test_audible_search_offset_ceiling_is_500():
+    assert search_module.AUDIBLE_SEARCH_OFFSET_CEILING == 500
+
+
+# ============================================================
+# fetch_search_page: products and total_results
+# ============================================================
+
+@pytest.mark.parametrize("total", [0, 1, 37, 1038])
+async def test_fetch_search_page_returns_a_valid_total(total):
+    products = [{"asin": "B000000001"}, {"asin": "B000000009"}]
+    get = AsyncMock(return_value={"products": products, "total_results": total})
+    got, got_total = await fetch_search_page(get, "us", {})
+    assert got == products
+    assert got_total == total
+    assert type(got_total) is int
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        pytest.param(None, id="null"),
+        pytest.param(-1, id="negative"),
+        pytest.param(True, id="bool-true"),
+        pytest.param(False, id="bool-false"),
+        pytest.param(12.0, id="float"),
+        pytest.param(float("inf"), id="inf"),
+        pytest.param(json.loads("1e400"), id="inf-from-json"),
+        pytest.param(float("nan"), id="nan"),
+        pytest.param("12", id="string"),
+        pytest.param([12], id="list"),
+    ],
+)
+async def test_fetch_search_page_treats_an_unusable_total_as_unknown(bad):
+    products = [{"asin": "B000000002"}]
+    get = AsyncMock(return_value={"products": products, "total_results": bad})
+    got, got_total = await fetch_search_page(get, "us", {})
+    assert got_total is None
+    assert got == products
+
+
+async def test_fetch_search_page_passes_a_non_us_region_through():
+    get = AsyncMock(return_value={"products": [], "total_results": 0})
+    await fetch_search_page(get, "jp", {})
+    assert get.await_args.args[0] == "jp"
+
+
+async def test_fetch_search_page_missing_total_is_none_not_zero():
+    get = AsyncMock(return_value={"products": [{"asin": "B000000003"}]})
+    got, got_total = await fetch_search_page(get, "us", {})
+    assert got_total is None
+    assert got == [{"asin": "B000000003"}]
+
+
+async def test_fetch_search_page_missing_products_is_empty_with_the_total():
+    get = AsyncMock(return_value={"total_results": 4})
+    assert await fetch_search_page(get, "de", {}) == ([], 4)
+
+
+@pytest.mark.parametrize("region", BAD_REGIONS)
+async def test_fetch_search_page_rejects_an_unknown_region_before_any_request(region):
+    get = AsyncMock(return_value={"products": []})
+    with pytest.raises(RegionException):
+        await fetch_search_page(get, region, {})
+    get.assert_not_awaited()
+
+
+@pytest.mark.parametrize("exc", [NotFoundException("gone"), AudibleAPIException("down")])
+async def test_fetch_search_page_propagates_failures_from_get(exc):
+    get = AsyncMock(side_effect=exc)
+    with pytest.raises(type(exc)) as raised:
+        await fetch_search_page(get, "us", {})
+    assert raised.value is exc
+
+
+async def test_fetch_search_products_still_returns_only_the_products():
+    products = [{"asin": "B000000004"}]
+    get = AsyncMock(return_value={"products": products, "total_results": 9})
+    assert await fetch_search_products(get, "us", {}) == products
 
 
 def test_search_path_is_exact_and_keeps_its_trailing_slash():
@@ -395,6 +478,8 @@ FULL_BOOK = {
     "isbn": "9780000000002",
     "language": "english",
     "lengthMinutes": 600,
+    "isAvailable": True,
+    "productState": "Delisted",
     "authors": [{"name": "A1"}, {"name": ""}, {"name": "A2"}],
     "narrators": [{"name": "N1"}, {"name": "N2"}],
     "genres": [
@@ -426,6 +511,8 @@ def test_to_abs_book_maps_every_field():
         "tags": ["Epic"],
         "genres": ["Fantasy"],
         "series": [{"series": "Saga", "sequence": "2"}],
+        "isAvailable": True,
+        "productState": "Delisted",
     }
     assert isinstance(book.series[0], AbsSeriesRef)
 
@@ -438,9 +525,10 @@ def test_to_abs_book_empty_book_is_all_none_with_blank_asin():
     book = to_abs_book({})
     assert book.asin == ""
     dumped = book.model_dump()
-    assert {k: v for k, v in dumped.items() if k != "asin"} == {
-        k: None for k in dumped if k != "asin"
+    assert {k: v for k, v in dumped.items() if k not in ("asin", "isAvailable")} == {
+        k: None for k in dumped if k not in ("asin", "isAvailable")
     }
+    assert dumped["isAvailable"] is False
 
 
 def test_to_abs_book_zero_length_is_no_duration():

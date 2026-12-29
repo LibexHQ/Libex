@@ -40,6 +40,12 @@ from libex_core.storage.base import Base
 from libex_core.storage.types import JSONDocument, UTCDateTime
 
 
+# The product_state of a book Audible still lists but no longer sells. The
+# stored-fill reader and the partial index below both spell it from here, and
+# the index predicate has to match the reader's text exactly for the planner to
+# use it.
+UNSOLD_PRODUCT_STATE = "NOT_AVAILABLE_FOR_PURCHASE"
+
 REGION_ENUM = Enum(
     "us", "ca", "uk", "au", "fr", "de", "jp", "it", "in", "es", "br",
     name="region_enum",
@@ -586,6 +592,31 @@ for _name, _expression in (
 
 Index("ix_authors_fold_name_bt", _fold(Author.name)).ddl_if(dialect="postgresql")
 Index("ix_series_fold_title_bt", _fold(Series.title)).ddl_if(dialect="postgresql")
+
+# The unsold books' title trigrams, for the stored fill. Partial, so it holds
+# only the unsold rows (about 4% of the catalog) at a fraction of the full fold
+# index's size, and over the title and subtitle after NFKC so that a stored
+# full-width, half-width or decomposed spelling is found by what a caller types.
+# The hosted chain builds it CONCURRENTLY (in 0f6d3b8c2a54), this package's
+# chain with a plain CREATE INDEX.
+UNSOLD_TITLE_INDEX_NAME = "ix_books_unsold_fold_title_gin"
+_UNSOLD_FOLDED_TEXT = _fold(
+    func.normalize(
+        Book.title + literal_column("' '") + func.coalesce(Book.subtitle, literal_column("''")),
+        text("NFKC"),
+    )
+)
+Index(
+    UNSOLD_TITLE_INDEX_NAME,
+    _UNSOLD_FOLDED_TEXT,
+    postgresql_using="gin",
+    postgresql_ops={_UNSOLD_FOLDED_TEXT.key: "public.gin_trgm_ops"},
+    postgresql_where=text(f"product_state = '{UNSOLD_PRODUCT_STATE}'"),
+).ddl_if(dialect="postgresql")
+
+# The folded set above and this one are expression indexes alembic cannot
+# compare; include_object_for keeps them out of a compare on both sides.
+EXPRESSION_INDEX_NAMES = FOLDED_INDEX_NAMES | {UNSOLD_TITLE_INDEX_NAME}
 
 # The popularity order, for the shortcut that takes the most popular matches
 # first: one index for a search over every region's primary rows, one for a

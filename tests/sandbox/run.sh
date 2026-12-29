@@ -134,7 +134,7 @@ cleanup() {
         ((status == 0)) && say "PASS, stack left in place at $url" || say "FAIL ($status), stack left in place"
         # compose.yml must load to be torn down: -f picks it, the two vars satisfy its ?/:? checks.
         printf -v cf %q "$compose_file"
-        say "tear down with: env -i PATH=\"\$PATH\" LIBEX_SANDBOX_IMAGE=${image:-sandbox} LIBEX_SANDBOX_INGEST_DIGEST=" \
+        say "tear down with: env -i PATH=\"\$PATH\" HOME=\"\$HOME\" LIBEX_SANDBOX_IMAGE=${image:-sandbox} LIBEX_SANDBOX_INGEST_DIGEST=" \
             "docker --context default compose -p $project -f $cf down -v --remove-orphans" \
             "${image:+&& docker --context default image rm $image}"
         exit "$status"

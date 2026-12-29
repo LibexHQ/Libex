@@ -296,9 +296,9 @@ class _Run:
         last page fetched, clamped to ten pages so that a large one that
         drifts never reaches placement. Never before a row that was seen.
 
-        An empty page with no total, past the first, with the page below it not
-        held full, says only that they end at or before it: that is not an
-        end, and is left out (see `end_unknown`)."""
+        An empty page with no total, past the first, that no held page below it
+        settles says only that they end at or before it: that is not an end,
+        and is left out (see `end_unknown`)."""
         if not self.pages:
             return None
         limit = self.limit
@@ -317,12 +317,18 @@ class _Run:
 
     def _unknown(self, k: int) -> bool:
         rows, total = self.pages[k]
+        if rows or total is not None or k == 0:
+            return False
+        # Settled by the page right below being full, or by a held page below
+        # being short and itself settled: that page is where the rows end.
         below = self.pages.get(k - 1)
-        return not rows and total is None and k > 0 and (below is None or len(below[0]) < self.limit)
+        return not (below and len(below[0]) >= self.limit) and not any(
+            j < k and len(held[0]) < self.limit and not self._unknown(j) for j, held in self.pages.items()
+        )
 
     def end_unknown(self) -> bool:
         """Whether an empty page with no total leaves where Audible's rows end
-        open. Fetching the page below it settles it, unless that is empty too."""
+        open. Fetching the pages below it settles it."""
         return any(self._unknown(k) for k in self.pages)
 
     def audible_rows(self, first: int, last: int) -> list[dict[str, Any]]:
@@ -462,12 +468,15 @@ async def _merged_page(
     plan = plan_page(anchors, run.page, run.limit, run.end(), size)
     await run.fetch(plan.pages, allowed=MAX_PLANNED_REQUESTS)
     if run.end_unknown():
-        # Only an upper bound on the end is known. The page below settles it
-        # when it is held full or short; one still unsettled after that, or
-        # one the budget cannot reach, keeps the fill from guessing.
-        await run.fetch([k - 1 for k in run.pages if run._unknown(k) and k - 1 not in run.pages], allowed=MAX_PLANNED_REQUESTS)
-        if run.end_unknown():
-            raise _TooManyRequests
+        # Only an upper bound on the end is known. Walk down a page at a time
+        # until a held page settles it. The plain page's request is kept back
+        # unless it is already held, so a fall back never needs a fourth.
+        allowed = MAX_REQUESTS if run.page in run.pages else MAX_PLANNED_REQUESTS
+        while run.end_unknown():
+            below = [k - 1 for k in run.pages if run._unknown(k) and k - 1 not in run.pages]
+            if not below:
+                raise _TooManyRequests
+            await run.fetch(below, allowed=allowed)
         plan = plan_page(anchors, run.page, run.limit, run.end(), size)
     audible = run.audible_rows(plan.first_row, plan.end_row)
     # A fill Audible also returned on this page stays where Audible put it.

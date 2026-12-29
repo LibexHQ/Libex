@@ -312,16 +312,18 @@ def test_the_end_reads_a_total_only_as_far_as_ten_pages_and_never_before_a_row_s
     assert run_with({0: (0, None)}) == 0 and run_with({1: (10, None), 2: (0, None)}) == 20
 
 
-def test_an_empty_page_with_no_total_that_is_not_the_first_leaves_the_end_open_until_the_page_below_is_held():
+def test_an_empty_page_with_no_total_that_is_not_the_first_leaves_the_end_open_until_a_held_page_below_settles_it():
     def settle(pages, limit=10):
         run = _fill._Run("us", 0, limit, None, 1.0)
         run.pages = {k: ([{"asin": f"A{k}{i}"} for i in range(n)], total) for k, (n, total) in pages.items()}
         return run.end(), run.end_unknown()
 
     assert settle({1: (0, None)}) == (None, True)
+    assert settle({0: (0, None), 1: (0, None)}) == (0, False)
+    assert settle({0: (3, None), 1: (0, None)}) == (3, False)
+    assert settle({2: (0, None), 1: (0, None)}) == (None, True)
     assert settle({0: (0, None)}) == (0, False)
     assert settle({1: (10, None), 2: (0, None)}) == (20, False)
-    assert settle({0: (3, None), 1: (0, None)})[0] == 3
     assert settle({1: (0, 25)}) == (10, False)
 
 

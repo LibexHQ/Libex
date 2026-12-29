@@ -450,11 +450,24 @@ async def test_walking_pages_past_the_end_of_audible_with_no_total_repeats_no_st
     assert len(seen) == len(set(seen)) and seen == STORED[:20]
 
 
-@pytest.mark.parametrize("page", [1, 2])
-async def test_an_empty_audible_with_no_total_is_not_guessed_at_and_gives_the_plain_page(caplog, page):
+async def test_walking_pages_with_audible_empty_everywhere_shows_every_stored_match_once_and_never_guesses(caplog):
+    caplog.set_level(logging.INFO, logger="libex")
+    shown = {}
+    for page in (0, 1, 2):
+        fake = FakeAudible([], total=None)
+        shown[page] = [a for _, a in served(await run(fake, page=page, scan=stored_scan()))]
+        assert len(fake.requests) <= 3
+    # Page 0 has no Audible rows, page 1 settles its end from the empty page 0
+    # below it, and each carries its own ten. Page 2 is settled by the same walk
+    # down, within three requests.
+    assert shown == {0: STORED[0:10], 1: STORED[10:20], 2: STORED[20:30]}
+    assert records(caplog, "Search stored fill skipped") == []
+
+
+async def test_an_end_that_the_budget_cannot_settle_gives_the_plain_page_and_never_a_guess(caplog):
     caplog.set_level(logging.INFO, logger="libex")
     fake = FakeAudible([], total=None)
-    assert served(await run(fake, page=page, scan=stored_scan())) == []
+    assert served(await run(fake, page=3, scan=stored_scan())) == []
     assert len(fake.requests) <= 3
     skipped = records(caplog, "Search stored fill skipped")
     assert len(skipped) == 1 and skipped[0].reason == "requests"

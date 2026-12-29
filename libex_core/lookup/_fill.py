@@ -469,9 +469,10 @@ async def _merged_page(
     await run.fetch(plan.pages, allowed=MAX_PLANNED_REQUESTS)
     if run.end_unknown():
         # Only an upper bound on the end is known. Walk down a page at a time
-        # until a held page settles it. The plain page's request is kept back
-        # unless it is already held, so a fall back never needs a fourth.
-        allowed = MAX_REQUESTS if run.page in run.pages else MAX_PLANNED_REQUESTS
+        # until a held page settles it, within the two requests a fill may
+        # spend. When that cannot settle it the plain page is given instead;
+        # MAX_REQUESTS is only for that plain page's own fallback fetch.
+        allowed = MAX_PLANNED_REQUESTS
         while run.end_unknown():
             below = [k - 1 for k in run.pages if run._unknown(k) and k - 1 not in run.pages]
             if not below:

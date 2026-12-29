@@ -434,7 +434,7 @@ async def test_an_empty_page_with_no_total_is_settled_by_the_page_below_before_f
     fake = FakeAudible(audible, total=None)
     got = [a for _, a in served(await run(fake, page=2, scan=stored_scan()))]
     assert {0, 1} <= {r[0] for r in fake.requests}
-    assert len(fake.requests) <= 3
+    assert len(fake.requests) <= _fill.MAX_PLANNED_REQUESTS
     # Audible's rows end at 10, so page 2 carries stored matches 10-19 and
     # never the 0-9 that page 1 already ended on.
     assert got == STORED[10:20] and got != STORED[0:10]
@@ -452,26 +452,46 @@ async def test_walking_pages_past_the_end_of_audible_with_no_total_repeats_no_st
 
 async def test_walking_pages_with_audible_empty_everywhere_shows_every_stored_match_once_and_never_guesses(caplog):
     caplog.set_level(logging.INFO, logger="libex")
-    shown = {}
-    for page in (0, 1, 2):
+    shown, asked = {}, {}
+    for page in (0, 1, 2, 3):
         fake = FakeAudible([], total=None)
         shown[page] = [a for _, a in served(await run(fake, page=page, scan=stored_scan()))]
-        assert len(fake.requests) <= 3
-    # Page 0 has no Audible rows, page 1 settles its end from the empty page 0
-    # below it, and each carries its own ten. Page 2 is settled by the same walk
-    # down, within three requests.
-    assert shown == {0: STORED[0:10], 1: STORED[10:20], 2: STORED[20:30]}
-    assert records(caplog, "Search stored fill skipped") == []
+        asked[page] = fake.requests
+    # Pages 0-2 each carry their own ten stored matches, settled within two
+    # requests; page 3 cannot be settled in two, so it is the plain (empty)
+    # page, whose own fetch is the one request beyond the fill's two.
+    assert shown == {0: STORED[0:10], 1: STORED[10:20], 2: STORED[20:30], 3: []}
+    assert asked == {0: [(0, 10)], 1: [(0, 10), (1, 10)], 2: [(1, 10), (0, 10)], 3: [(2, 10), (1, 10), (3, 10)]}
+    served_all = shown[0] + shown[1] + shown[2]
+    assert served_all == STORED and len(set(served_all)) == len(served_all)
+    skipped = records(caplog, "Search stored fill skipped")
+    assert [r.reason for r in skipped] == ["requests"]
 
 
 async def test_an_end_that_the_budget_cannot_settle_gives_the_plain_page_and_never_a_guess(caplog):
     caplog.set_level(logging.INFO, logger="libex")
     fake = FakeAudible([], total=None)
     assert served(await run(fake, page=3, scan=stored_scan())) == []
-    assert len(fake.requests) <= 3
+    # Two requests spent trying to settle the end, one for the plain page.
+    assert fake.requests == [(2, 10), (1, 10), (3, 10)]
     skipped = records(caplog, "Search stored fill skipped")
     assert len(skipped) == 1 and skipped[0].reason == "requests"
     assert records(caplog, "Search stored fill") == []
+
+
+async def test_a_page_whose_end_takes_a_third_request_to_settle_never_makes_it_and_gives_the_plain_page(caplog):
+    caplog.set_level(logging.INFO, logger="libex")
+    title_query = _fill.FillQuery(mode=_fill.TITLE_MODE, text="quiet harbour", series="quiet harbour",
+                                  author=None, narrator=None, cjk=False)
+    scan = FillScan([candidate(f"T{i:04d}", f"A long title with quiet harbour in it {i}", ws=0.9, cov=0.1) for i in range(30)])
+    fake = FakeAudible([], total=None)
+    got = await run(fake, page=2, limit=10, scan=scan, query=title_query)
+    # The plain page 2 is held after one request and the walk-down needs page 1
+    # and then page 0: that is a third request, which a fill may not make.
+    assert served(got) == []
+    assert fake.requests == [(1, 10), (2, 10)]
+    skipped = records(caplog, "Search stored fill skipped")
+    assert len(skipped) == 1 and skipped[0].reason == "requests"
 
 
 async def test_a_plan_that_needs_a_third_request_degrades_to_the_plain_page(monkeypatch, caplog):

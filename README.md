@@ -22,10 +22,7 @@ Open, unrestricted Audible metadata API for the audiobook automation community.
 </div>
 
 > [!NOTE]
-> The public instance moved to [libexdb.com](https://libexdb.com) on 4 November 2026. The old address `libex.lostcartographer.xyz` is retired and no longer answers. [Details →](https://github.com/LibexHQ/Libex/issues/183)
-
-> [!NOTE]
-> **Running your own instance?** Install, configuration, background jobs and upgrading are in the [self-hosting docs](https://github.com/LibexHQ/Libex/tree/main/docs). The move to libexdb.com doesn't affect you: you point at your own server.
+> **Running your own instance?** Install, configuration, background jobs and upgrading are in the [self-hosting docs](https://github.com/LibexHQ/Libex/tree/main/docs).
 
 ---
 

@@ -25,7 +25,7 @@ Open, unrestricted Audible metadata API for the audiobook automation community.
 > The public instance moved to [libexdb.com](https://libexdb.com) on 4 November 2026. The old address `libex.lostcartographer.xyz` is retired and no longer answers. [Details →](https://github.com/LibexHQ/Libex/issues/183)
 
 > [!NOTE]
-> **Self-hosting?** This doesn't affect you — you point at your own server. Nothing to do.
+> **Running your own instance?** Install, configuration, background jobs and upgrading are in the [self-hosting docs](https://github.com/LibexHQ/Libex/tree/main/docs). The move to libexdb.com doesn't affect you: you point at your own server.
 
 ---
 
@@ -35,7 +35,19 @@ A free public instance of Libex is available at [Libex](https://libexdb.com)
 
 This instance is maintained by the Libex project and is free for community use. No API key required. No rate limits beyond what Audible naturally enforces.
 
-If you rely on Libex for a project or tool, we recommend self-hosting your own instance for reliability and control.
+If you rely on Libex for a project or tool, I recommend self-hosting your own instance for reliability and control. The [self-hosting docs](https://github.com/LibexHQ/Libex/tree/main/docs) cover it.
+
+### How libexdb.com is configured
+
+This is what to expect from the public instance. Your own instance is yours to configure, and the [self-hosting docs](https://github.com/LibexHQ/Libex/tree/main/docs) cover what you can change.
+
+| Setting | On libexdb.com |
+|---|---|
+| Access | Open: no API key, no rate limits beyond what Audible naturally enforces |
+| Cache | A stored copy is served by default (`cache=true`) and can be up to 24 hours old. Pass `cache=false` for a live Audible fetch |
+| Search | `/search` and `/{region}/search` also return matching stored books that Audible's search no longer returns. See [Delisted Books](#delisted-books) |
+| Request logging | [Axiom](https://axiom.co), kept for 30 days. See [Logging & Privacy](#logging--privacy) |
+| In front of it | Cloudflare |
 
 ---
 
@@ -43,11 +55,11 @@ If you rely on Libex for a project or tool, we recommend self-hosting your own i
 
 Audible sometimes removes a book from sale. Once it's gone, Audible's own API stops returning it, so most tools lose it for good. Libex keeps the ones it can.
 
-A delisted book is served from the `/db` endpoints, for example `/db/book/<ASIN>?region=us` or a `/db/book` search. The live `/books` endpoint still returns `404` for it, because Audible no longer has it. `/search` and `/{region}/search` leave it out too, unless the instance sets `SEARCH_STORED_FILL_ENABLED=true` (off by default): then they add matching stored books Audible's search no longer returns (each carries `productState`), and the Audiobookshelf search can return up to 9 matches instead of 5.
+A delisted book is served from the `/db` endpoints, for example `/db/book/<ASIN>?region=us` or a `/db/book` search. The live `/book` endpoint still returns `404` for it, because Audible no longer has it. On libexdb.com, `/search` and `/{region}/search` also add matching stored books that Audible's search no longer returns, each carrying `productState`, and the Audiobookshelf search can return up to 9 matches instead of 5. On your own instance this is a setting that is off by default; see [Configuration](https://github.com/LibexHQ/Libex/blob/main/docs/configuration.md).
 
 To list every book I've entered this way, call `GET /db/delisted`. It's paginated like the other `/db` lists, takes an optional `region`, and puts the newest entry first. A book stays on the list after Audible lists it again, because `manualEntry` never resets.
 
-Records I add this way carry `"manualEntry": true`. It stays true even if Audible lists the book again, and from then on Audible's data takes over as normal. `/books` shows it too when it answers from my stored copy, on a cache hit or during an Audible outage; a fresh answer straight from Audible reads `false`.
+Records I add this way carry `"manualEntry": true`. It stays true even if Audible lists the book again, and from then on Audible's data takes over as normal. `/book` shows it too when it answers from my stored copy, on a cache hit or during an Audible outage; a fresh answer straight from Audible reads `false`.
 
 If a book Audible has delisted is missing from `/db`, [open a Missing book issue](https://github.com/LibexHQ/Libex/issues/new?template=missing-book.yml). I check every report before adding anything: that the book isn't already in `/db`, that Audible really has delisted it, and that the ASIN is a real Audible one. Books that were never sold on Audible aren't accepted.
 
@@ -95,180 +107,13 @@ Libex exists to be a permanent, community-owned alternative:
 - **Audible-first** — Audible is the source of truth; the local database is a fallback and a cache, not a crutch
 - **Persistent local library** — every book, author, and series ever requested is stored and queryable
 - **All regions** — full support for all Audible markets without language restrictions
-- **Self-hostable** — one `docker compose up` and you're running
+- **Self-hostable** — run your own with Docker Compose; the [self-hosting docs](https://github.com/LibexHQ/Libex/tree/main/docs) show how
 
 ---
 
 ## Quick Start
 
-Pull the image:
-```bash
-# GHCR
-docker pull ghcr.io/libexhq/libex:latest
-
-# Docker Hub
-docker pull sunbrolynk/libex:latest
-```
-
-Deploy:
-```bash
-# 1. Create a directory
-mkdir libex && cd libex
-
-# 2. Download the compose file
-curl -O https://raw.githubusercontent.com/LibexHQ/Libex/main/docker-compose.yml
-
-# 3. Create your environment file
-cp .env.example .env
-# Edit .env — DB_PASSWORD is required. AUDIBLE_PROXY_URL is recommended but
-# optional: fill in the API_VPN_* and API_WG_* values to use the bundled example
-# VPN sidecar, or point it at a proxy of your own — see VPN / Egress below. Left
-# blank, the API goes to Audible directly and logs that at startup. Everything
-# else has a sensible default.
-
-# 4. Start Libex
-docker compose up -d
-
-# 5. Verify
-curl http://localhost:3333/health
-```
-
-This deploys the API stack — the only one you need to serve requests, and the
-one to deploy first: it creates the `libex-db` and `libex-egress` Docker
-networks the other four stacks below join by name. Each of the other four is
-its own compose file, deployed separately with `docker compose -f <file> up
--d`: `docker-compose.seeder.yml` (expands the local library in the
-background), `docker-compose.backfill.yml` (fills in chapters for stored
-books that have none yet, then exits), `docker-compose.refresh.yml`
-(re-fetches every stored book, then exits), and `docker-compose.backup.yml`
-(scheduled Postgres backups). See Configuration and VPN / Egress below for
-what each one needs.
-
-Or copy the compose file directly:
-
-```yaml
-services:
-  libex:
-    image: ghcr.io/libexhq/libex:latest
-    container_name: libex
-    restart: unless-stopped
-    # host side only; the container always listens on 3333.
-    ports:
-      - "${PORT:-3333}:3333"
-    # an allowlist: a name missing here never reaches the app.
-    environment:
-      - DATABASE_URL=postgresql+asyncpg://${DB_USER:-libex}:${DB_PASSWORD}@postgres:5432/${DB_NAME:-libex}
-      - CACHE_ENABLED=${CACHE_ENABLED:-true}
-      - SEARCH_STORED_FILL_ENABLED=${SEARCH_STORED_FILL_ENABLED:-false}
-      - CACHE_TTL=${CACHE_TTL:-86400}
-      - DEFAULT_REGION=${DEFAULT_REGION:-us}
-      # optional: blank goes direct, and startup logs which.
-      - AUDIBLE_PROXY_URL=${AUDIBLE_PROXY_URL:-}
-      # a literal, not a knob: per-process budgets are sized to it.
-      - WEB_CONCURRENCY=6
-      - LOG_RETENTION_DAYS=${LOG_RETENTION_DAYS:-7}
-      - LOG_LEVEL=${LOG_LEVEL:-INFO}
-      - AXIOM_TOKEN=${AXIOM_TOKEN:-}
-      - AXIOM_DATASET=${AXIOM_DATASET:-libex}
-      - SEED_SECRET=${SEED_SECRET:-}
-    volumes:
-      - ${LOGS_PATH:-./logs}:/app/logs
-    depends_on:
-      postgres:
-        condition: service_healthy
-    # unhealthy is reported, never acted on.
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://${HEALTHCHECK_HOST:-localhost}:3333/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
-    # json-file keeps everything unless capped.
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "5"
-    # default reaches postgres; libex-egress reaches the exit.
-    # naming any network drops the implicit default -- keep it listed.
-    networks:
-      - default
-      - libex-egress
-
-  # example exit; replace or remove.
-  libex-vpn:
-    image: qmcgaw/gluetun:v3
-    container_name: libex-vpn
-    restart: unless-stopped
-    cap_add:
-      - NET_ADMIN
-    environment:
-      # a provider's server pool, not one pinned exit: a restart lands on another
-      # server when one goes bad. blank provider means custom; see .env.example.
-      - VPN_SERVICE_PROVIDER=${API_VPN_PROVIDER:-custom}
-      - VPN_TYPE=wireguard
-      - SERVER_COUNTRIES=${API_VPN_SERVER_COUNTRIES:-}
-      - WIREGUARD_PRIVATE_KEY=${API_WG_PRIVATE_KEY:-}
-      - WIREGUARD_ADDRESSES=${API_WG_ADDRESS:-}
-      - WIREGUARD_ENDPOINT_IP=${API_WG_ENDPOINT_IP:-}
-      - WIREGUARD_ENDPOINT_PORT=${API_WG_ENDPOINT_PORT:-}
-      - WIREGUARD_PUBLIC_KEY=${API_WG_PUBLIC_KEY:-}
-      - WIREGUARD_PRESHARED_KEY=${API_WG_PRESHARED_KEY:-}
-      - HTTPPROXY=on
-      - HTTPPROXY_LOG=on
-    # egress only. never publish 8888.
-    networks:
-      - libex-egress
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "5"
-
-  postgres:
-    image: postgres:16-alpine
-    container_name: libex-postgres
-    restart: unless-stopped
-    # six workers x 20, plus every job stack.
-    command: ["postgres", "-c", "max_connections=200"]
-    # parallel queries outgrow Docker's 64MB default.
-    shm_size: ${DB_SHM_SIZE:-1gb}
-    # loopback: the other stacks use libex-db, not this port.
-    ports:
-      - "${DB_BIND:-127.0.0.1}:5432:5432"
-    environment:
-      POSTGRES_DB: ${DB_NAME:-libex}
-      POSTGRES_USER: ${DB_USER:-libex}
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
-    volumes:
-      - ./data/postgres:/var/lib/postgresql/data
-    # default is libex's route here. never on egress.
-    networks:
-      - default
-      - libex-db
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-libex}"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    # STOPSIGNAL is SIGINT: fast shutdown, then a checkpoint; a kill mid-checkpoint
-    # forces crash recovery. A max wait, not a delay.
-    stop_grace_period: 120s
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "5"
-
-networks:
-  # pinned: the other stacks join these by name.
-  libex-db:
-    name: libex-db
-    driver: bridge
-  libex-egress:
-    name: libex-egress
-    driver: bridge
-```
+Moved to [Install](https://github.com/LibexHQ/Libex/blob/main/docs/install.md).
 
 ---
 
@@ -329,7 +174,7 @@ disclosed transparently.
 - Anything you typed into a search, apart from the error case above
 - Cookies, trackers, or fingerprinting of any kind — Libex sets none
 
-**Why we log:**
+**Why I log:**
 To see which endpoints are failing and how fast they respond. Without
 per-endpoint visibility, a bad release breaks things silently. None of that
 requires knowing who you are.
@@ -351,13 +196,7 @@ list, including Audible and the VPN provider, and what each can see.
 `/redoc` are rendered from assets Libex ships — not from a CDN. Opening them
 contacts nothing but Libex.
 
-**If you self-host:**
-Logging is completely optional. Leave `AXIOM_TOKEN` empty and Libex logs to
-stdout and a rotating file only — nothing leaves your server. Logs print at
-`LOG_LEVEL` (default `INFO`); set it to `DEBUG` for more detail when
-troubleshooting. Warnings and errors go to stderr, everything else to stdout,
-and structured context (counts, IDs) is appended to each line so you can see
-what a task actually did.
+**If you self-host:** logging is optional, and nothing leaves your server unless you set `AXIOM_TOKEN`. See [Logging](https://github.com/LibexHQ/Libex/blob/main/docs/logging.md).
 
 ---
 
@@ -367,7 +206,7 @@ what a task actually did.
 
 **Compression:** A response of 1000 bytes or more is gzip-compressed when you send `Accept-Encoding: gzip`; smaller responses are always sent uncompressed. Either way, a response at or above that size carries `Vary: Accept-Encoding` — worth knowing if you run a cache or CDN in front of Libex, since it means the compressed and uncompressed bodies are cached separately.
 
-**Caching:** The book, series and author endpoints, plus `/quick-search`, default to serving Libex's stored copy (`cache=true`), which can be up to `CACHE_TTL` seconds old. Pass `cache=false` on any of them to force a live Audible fetch instead.
+**Caching:** The book, series and author endpoints, plus `/quick-search`, default to serving Libex's stored copy (`cache=true`), which can be up to 24 hours old on libexdb.com. Pass `cache=false` on any of them to force a live Audible fetch instead.
 
 **HTML content:** `description` and `summary` on book responses, `description` on series responses and `description` on author responses are plain text, with line breaks kept and the HTML removed. Book responses also carry `descriptionHtml` (the short description) and `summaryHtml` (the long publisher description), and series responses carry `descriptionHtml`, each exactly as Audible sent it, unvalidated and unsanitized, so encode or sanitize it before you render it. They are `null` until that record is next fetched from Audible. Authors have no HTML field, because Audible sends plain-text bios.
 
@@ -410,8 +249,10 @@ FastAPI's own request-validation errors (`422`) and unknown-route responses keep
 Audiobookshelf's custom metadata provider calls `/{region}/search`, not `/search`. When configuring ABS, set your base URL to include the region:
 
 ```
-http://YOUR-IP:3333/us
+https://libexdb.com/us
 ```
+
+For your own instance, use your own address instead, for example `http://YOUR-IP:3333/us`.
 
 ABS will then call `/us/search?title=...&author=...` which returns the `{"matches": [...]}` format ABS expects. The flat `/search` endpoint returns a different format that ABS cannot parse.
 
@@ -510,7 +351,7 @@ The same filter set is available on the other book-list DB endpoints too — `/d
 
 Use `/db/genres` to discover the genre/tag names for `genre` (optionally with `?search=`), or `/categories` to discover the category ids for `category`.
 
-`manualEntry` is true for a record that was first entered by hand, because Audible had stopped listing the book. It stays true after Audible lists the book again. `/books` shows it when it answers from the stored copy (a cache hit, or during an Audible outage); a fresh answer from Audible reads false. See [Delisted Books](#delisted-books).
+`manualEntry` is true for a record that was first entered by hand, because Audible had stopped listing the book. It stays true after Audible lists the book again. `/book` shows it when it answers from the stored copy (a cache hit, or during an Audible outage); a fresh answer from Audible reads false. See [Delisted Books](#delisted-books).
 
 ### Sorting
 
@@ -532,7 +373,7 @@ There are two pairs of endpoints for browsing by release date — a local DB pai
 
 Audible exposes no direct new-releases or coming-soon feed, and any single catalog query is capped at a few hundred results, so the live pair reconstructs each list by scanning the catalog. To stay fast, the live endpoints scan **one category at a time**: pass a `category` id (from `GET /categories`) to get the full window for that category. Without a `category`, the scan walks Audible's un-categoried catalog — which is capped — so the bare call returns a **live sample**, not the whole catalog. The results are date-based and can't change until the date rolls over, so they're cached until the next UTC midnight and refresh on the first request of the new day.
 
-For the **complete** list across all categories, use the **DB** endpoints (`/db/new-releases`, `/db/coming-soon`) — the seeder walks every category in the background and keeps them current — or aggregate per-category `/new-releases` calls client-side. Use the **live** endpoints when you want the freshest data for a specific category straight from Audible, including brand-new pre-orders the seeder may not have picked up yet.
+For the **complete** list across all categories, use the **DB** endpoints (`/db/new-releases`, `/db/coming-soon`), which list what Libex has stored, or aggregate per-category `/new-releases` calls client-side. Use the **live** endpoints when you want the freshest data for a specific category straight from Audible, including brand-new pre-orders that may not be stored yet.
 
 `GET /categories` returns the category ids (and names) you can pass as `category`, as a nested tree that mirrors Audible's full taxonomy — up to five levels deep and ragged (some branches stop early, some go the full depth), each node carrying its own children. It's fetched fresh from Audible on each call and reconciled into the local store, which mirrors Audible's current taxonomy — new categories are added and ones Audible has moved or dropped are pruned, so a reshuffle on their end doesn't leave stale entries behind. Pass `?flat=true` to get a flat list instead of the tree — each node carries its `ancestors` (the {id, name} chain from the top-level root down to its parent, in order), so its depth and lineage are still recoverable. Pass `?depth=N` to limit how many levels come back — `depth=1` returns just the top-level parents, `depth=2` the top two levels, and so on; this works with both the nested and flat forms. Note this is Audible's *category* taxonomy, which is different from `/db/genres` (the genre/tag *names* attached to stored books).
 
@@ -544,148 +385,13 @@ For the **complete** list across all categories, use the **DB** endpoints (`/db/
 
 ## Configuration
 
-### API stack (`docker-compose.yml`)
-
-Copy `.env.example` to `.env` and configure:
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `DB_PASSWORD` | — | **Required.** PostgreSQL password |
-| `DB_NAME` | `libex` | PostgreSQL database name |
-| `DB_USER` | `libex` | PostgreSQL username |
-| `DB_BIND` | `127.0.0.1` | Interface Postgres's published port binds to. Loopback only reaches from the same machine (or over an SSH tunnel); set to `0.0.0.0` to reach it from elsewhere — only the Postgres password guards it |
-| `PORT` | `3333` | Host port the API is exposed on |
-| `CACHE_TTL` | `86400` | Default cache TTL in seconds (24 hours); some endpoints use their own TTL |
-| `SEARCH_STORED_FILL_ENABLED` | `false` | Let `/search` and `/{region}/search` add matching stored books that Audible's search no longer returns (delisted or unsold). Environment only |
-| `LOG_LEVEL` | `INFO` | Log verbosity — `DEBUG`, `INFO`, `WARNING`, or `ERROR` |
-| `LOG_RETENTION_DAYS` | `7` | Days of rotated logs to keep. `0` = infinite, no rotation |
-| `AXIOM_TOKEN` | — | Axiom API token (optional — leave blank for stdout only) |
-| `AXIOM_DATASET` | `libex` | Axiom dataset name |
-| `AUDIBLE_PROXY_URL` | blank | Optional, recommended. Proxy URL for outbound Audible requests only. Blank, the API calls Audible directly from your host and logs that at startup. Set, Audible sees the proxy's address instead of the one your API answers on. Only `http://` and `https://` are supported; any other scheme, or a value that doesn't parse as a proxy URL, refuses to start rather than send traffic out unproxied. API serving, the database, and logging are unaffected either way. See VPN / Egress below for how to supply one |
-| `SEED_SECRET` | — | SHA-256 hex digest (64 characters) of the bearer token for the internal seed endpoint. Empty, or anything that isn't a 64-character hex digest (such as an old PBKDF2 hash), disables the endpoint. Generate with `python -m app.api.routes.internal.router` |
-| `INGEST_SECRET` | — | SHA-256 hex digest (64 characters) of the bearer token for the internal endpoint that adds a book by hand. Empty, or anything that isn't a 64-character hex digest, disables the endpoint. It must differ from `SEED_SECRET`. Generate with `python -m app.api.routes.internal.router` |
-
-`DATABASE_URL` is constructed automatically by docker-compose from `DB_NAME`, `DB_USER`, and `DB_PASSWORD`. Only set it manually if running outside of Docker — and whatever it points at must be PostgreSQL 14 or newer, see Self-Hosting Notes below.
-
-This stack also creates two Docker networks, `libex-db` and `libex-egress`, which the seeder, backfill, refresh, and backup stacks below join by name — deploy this one first.
-
-### Seeder stack (`docker-compose.seeder.yml`)
-
-The seeder is not part of the API stack — it deploys as its own stack, with its own environment, on the **same Docker host** as the API stack (it reaches Postgres over a Docker network the API stack creates, which doesn't cross hosts). See **Database seeder** under Self-Hosting Notes below for what it does.
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `DB_PASSWORD` | — | **Required.** The same password the API stack's `DB_PASSWORD` carries |
-| `SEEDER_PROXY_URL` | — | **Required.** The seeder's own outbound proxy, separate from the API stack's `AUDIBLE_PROXY_URL` so it never shares the API's exit IP. Its hostname must contain `seeder` or the seeder refuses to start. See VPN / Egress below |
-| `DB_USER` | `libex` | PostgreSQL username |
-| `DB_NAME` | `libex` | PostgreSQL database name |
-| `CACHE_TTL` | `86400` | Shared with the API stack — both write into the same cache table |
-| `SEEDER_INTERVAL_HOURS` | `24` | Hours between seeder cycles |
-| `SEEDER_REQUEST_DELAY` | `1.0` | Seconds between Audible requests during seeding |
-| `SEEDER_REGIONS` | `us` | Comma-separated regions to seed (e.g. `us,uk,de`) |
-| `SEEDER_NEW_RELEASES_INTERVAL_HOURS` | `24` | Hours between new-releases worker runs |
-| `SEEDER_REFRESH_ENABLED` | `false` | Re-fetch a book's details around its release date, from pre-order through 30 days after release |
-| `SEEDER_MEM_LIMIT` | `1g` | Memory ceiling for the seeder container. Sized against its worst-case backlog, not measured against a live run — raise it if the container is repeatedly OOM-killed and restarted rather than assuming a bug |
-| `LOG_RETENTION_DAYS` | `7` | Days of rotated logs to keep. `0` = infinite, no rotation |
-| `LOG_LEVEL` | `INFO` | Log verbosity — `DEBUG`, `INFO`, `WARNING`, or `ERROR` |
-| `AXIOM_TOKEN` | — | Axiom API token (optional — leave blank for stdout only) |
-| `AXIOM_DATASET` | `libex` | Axiom dataset name |
-
-`DB_PASSWORD` and `SEEDER_PROXY_URL` have no default in `docker-compose.seeder.yml` — a missing one fails the stack deploy naming the variable, rather than starting a container that can't connect.
-
-### Chapter backfill stack (`docker-compose.backfill.yml`)
-
-A one-off job, not a long-running service: it fills in chapters for stored books that have none checked yet, then exits (`restart: "no"` — a finished run stays finished). Deploy after the API stack. See **Chapter backfill** under Self-Hosting Notes below.
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `DB_PASSWORD` | — | **Required.** The same password the API stack's `DB_PASSWORD` carries |
-| `BACKFILL_PROXY_URL` | — | **Required.** This stack's own outbound proxy, separate from the other stacks'. Its hostname must contain `backfill` or the job refuses to start. See VPN / Egress below |
-| `DB_USER` | `libex` | PostgreSQL username |
-| `DB_NAME` | `libex` | PostgreSQL database name |
-| `LOG_RETENTION_DAYS` | `7` | Days of rotated logs to keep. `0` = infinite, no rotation |
-| `AXIOM_TOKEN` | — | Axiom API token (optional — leave blank for stdout only) |
-| `AXIOM_DATASET` | `libex` | Axiom dataset name |
-
-Log level is fixed at `INFO` in this stack, not operator-configurable — the mechanism that backs off when Audible starts rate-limiting reads its own `WARNING` lines.
-
-### Corpus refresh stack (`docker-compose.refresh.yml`)
-
-Another one-off job: re-fetches every stored book so a fix reaches existing rows, then exits. It ships running `--dry-run` (prints the plan and still reads the database, but never calls Audible) — edit the file to swap in the real command when you're ready to run it. Deploy after the API stack. See **Corpus refresh** under Self-Hosting Notes below.
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `DB_PASSWORD` | — | **Required.** The same password the API stack's `DB_PASSWORD` carries |
-| `REFRESH_PROXY_URL` | — | **Required.** This stack's own outbound proxy, separate from the other stacks'. Its hostname must contain `refresh` or the job refuses to start. See VPN / Egress below |
-| `REFRESH_RESUME_FROM` | — | `ASIN:region` to resume from after a stop. A clean stop prints `RESUME CURSOR: <asin>:<region>` as its last log line — put that here and redeploy to pick up after it. Blank starts from the beginning; a bare ASIN is refused |
-| `DB_USER` | `libex` | PostgreSQL username |
-| `DB_NAME` | `libex` | PostgreSQL database name |
-| `CACHE_TTL` | `86400` | Shared with the API stack — both write into the same cache table |
-| `LOG_RETENTION_DAYS` | `7` | Days of rotated logs to keep. `0` = infinite, no rotation |
-| `AXIOM_TOKEN` | — | Axiom API token (optional — leave blank for stdout only) |
-| `AXIOM_DATASET` | `libex` | Axiom dataset name |
-
-Log level is fixed at `INFO` in this stack — the resume cursor is an `INFO` line, and the aborts on sustained rate-limiting or server errors only fire on lines that level lets through. Stop it with `docker stop -t 610 libex-refresh-corpus` (or stop the stack; its `stop_grace_period` is already `610s`) — a stop can spend up to two 300-second write drains, and cutting it short rewinds the resume cursor by a whole page.
-
-### Backup stack (`docker-compose.backup.yml`)
-
-Its own stack, with no VPN — it talks only to Postgres and to your backup destination, never to Audible. Deploy after the API stack. See **Backup** under Self-Hosting Notes below for what it does when no destination is configured.
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `DB_PASSWORD` | — | **Required.** The same password the API stack's `DB_PASSWORD` carries |
-| `DB_USER` | `libex` | PostgreSQL username |
-| `DB_NAME` | `libex` | PostgreSQL database name |
-| `BACKUP_TIMEZONE` | `UTC` | IANA timezone name (e.g. `Europe/London`) that `BACKUP_TIME` is local to |
-| `BACKUP_PERIOD` | `daily` | `daily`, `weekly`, or `monthly` |
-| `BACKUP_TIME` | `03:00` | Time of day to run, `HH:MM`, local to `BACKUP_TIMEZONE` |
-| `BACKUP_DAY_OF_WEEK` | `sunday` | Used only when `BACKUP_PERIOD=weekly` |
-| `BACKUP_DAY_OF_MONTH` | `1` | Used only when `BACKUP_PERIOD=monthly` |
-| `BACKUP_RETENTION_RECENT` | `6` | How many of the most recent dumps to keep |
-| `BACKUP_RETENTION_AGED_DAYS` | `30` | Also keeps the newest dump at least this many days old, plus the oldest one not yet this old — so a problem noticed late still has an old-enough copy to recover from. `0` disables both aged tiers |
-| `BACKUP_DUMP_TIMEOUT_SECONDS` | `3600` | Ceiling on how long `pg_dump` is allowed to run |
-| `BACKUP_DESTINATION_TIMEOUT_SECONDS` | `3600` | Ceiling on how long the upload to the destination is allowed to take |
-| `BACKUP_FTPS_HOST` | — | FTPS server. Blank = no destination configured — the container comes up, says so in its log, and waits rather than exiting |
-| `BACKUP_FTPS_PORT` | `21` | Explicit FTPS (upgraded with `AUTH TLS`), not implicit FTPS on port 990 — the two are not interchangeable |
-| `BACKUP_FTPS_USER` | — | FTPS username |
-| `BACKUP_FTPS_PASSWORD` | — | FTPS password |
-| `BACKUP_FTPS_PATH` | — | Directory on the server to write dumps into. Required once a host is set — there's no way to mean "the login's default directory" other than setting this to `.` |
-| `BACKUP_FTPS_CA_PATH` | `libex-backup-ca` (named volume) | Host directory holding the server's certificate, mounted read-only into the container. Set to a real path (e.g. `./ftps-ca`) if your destination presents a self-signed certificate, which is the common case for a NAS — there is no setting to skip verification |
-| `BACKUP_FTPS_CA_BUNDLE` | — | Path to the certificate file inside the container, under the `BACKUP_FTPS_CA_PATH` mount |
-| `BACKUP_FTPS_SERVER_HOSTNAME` | — | Set only if the certificate's name doesn't match the address you connect to (e.g. a NAS certificate for `nas.local` reached at its LAN IP) |
-| `BACKUP_SPOOL_PATH` | `libex-backup-spool` (named volume) | Working area for one dump on its way to the destination. Change to a host path only if you need it on a particular disk — Docker owns the default volume's permissions for you, a bind-mounted path does not |
-| `BACKUP_MEM_LIMIT` | `512m` | Memory ceiling for the backup container. Guards against a large dump being read into memory rather than streamed — raise it if the container is OOM-killed |
-| `LOG_RETENTION_DAYS` | `7` | Days of rotated logs to keep. `0` = infinite, no rotation |
-| `LOG_LEVEL` | `INFO` | Log verbosity — `DEBUG`, `INFO`, `WARNING`, or `ERROR` |
-| `AXIOM_TOKEN` | — | Axiom API token (optional — leave blank for stdout only) |
-| `AXIOM_DATASET` | `libex` | Axiom dataset name |
-
-There is no `BACKUP_ENABLED` — what turns backups on is configuration. Leave the FTPS settings blank and the stack runs with nothing to do; fill in a host, user, password, and path and it starts backing up to schedule. A misspelled `BACKUP_*` name sets nothing and raises no error — the container's startup log line names the destination it actually resolved, so check that after a change.
+Moved to [Configuration](https://github.com/LibexHQ/Libex/blob/main/docs/configuration.md).
 
 ---
 
 ## VPN / Egress
 
-Four stacks talk to Audible — the API, seeder, backfill, and refresh — and each takes an outbound proxy. For the API it is recommended, not required: with `AUDIBLE_PROXY_URL` blank the API calls Audible directly and logs that at startup, and the choice is yours. A proxy, ideally a VPN, means Audible never sees the address your API answers on. The seeder, backfill, and refresh stacks are different: `SEEDER_PROXY_URL`, `BACKFILL_PROXY_URL`, and `REFRESH_PROXY_URL` each fail that stack's deploy if left blank, naming the missing variable rather than starting a container that would send sustained, unattended traffic out unproxied. Only Audible requests are routed through a proxy — serving, the database, and logging are unaffected. The backup stack has no proxy; it never talks to Audible.
-
-Any `http://` or `https://` CONNECT-capable proxy works. Each of the four stacks ships an example VPN sidecar (`qmcgaw/gluetun`, WireGuard, pinned to its `v3` release line) as a working default, not as the only option. Three ways to supply one:
-
-- **Use the bundled example sidecar** — recommended: set that stack's `*_VPN_PROVIDER` to your provider's name and fill in its keys, and gluetun picks a server from the provider's pool; `*_VPN_SERVER_COUNTRIES` narrows it. For a provider gluetun doesn't support, leave the provider blank and fill in that stack's six `*_WG_*` values from your provider's WireGuard config for one pinned server. `.env.example` has the details for both.
-- **Run your own VPN container in the same stack** and point the proxy variable at it, in place of the bundled sidecar.
-- **Run a separate VPN stack** and join its container to that stack's egress network (`libex-egress`, `libex-seeder-egress`, `libex-backfill-egress`, or `libex-refresh-egress`) as `external: true`, deployed after the stack that creates that network.
-
-Each egress network is created only by its own stack's compose file, which is why the **API stack deploys first** — it creates `libex-db` and `libex-egress`. A hand-made network with the same name is rejected ("incorrect label com.docker.compose.network"); remove it with `docker network rm <name>` and redeploy the stack that's supposed to own it.
-
-**Bringing your own VPN instead of a bundled sidecar?**
-
-1. It must be an HTTP(S) CONNECT proxy. SOCKS, and anything else, make the app refuse to start rather than send traffic unproxied.
-2. It needs its own kill switch. A plain tinyproxy/privoxy/squid container falls back to the open internet the moment its VPN connection drops, unless it shares the VPN container's network stack (`network_mode: service:<vpn>`). Verify the exit IP once it's up.
-3. Percent-encode any `user:pass@` credentials in the proxy URL — and never paste `docker inspect` or `compose config` output anywhere public; both print the URL, credentials included, in plain text.
-4. Never publish the proxy's port, and never attach the VPN container to `libex-db` or to the stack's `default` network — egress only.
-5. Use a separate exit per stack. The hostname checks (`seeder`, `backfill`, `refresh`) only look at the proxy URL's name, not where it actually connects, so nothing technically stops two stacks sharing an exit — but sharing one defeats the point of separating them. Server pools over the same countries can land two stacks on the same server, so give each stack its own key and, ideally, its own countries.
-6. Only trusted containers belong on an egress network. If you run gluetun yourself, stay on `v3.40` or later and never set `HTTP_CONTROL_SERVER_AUTH_DEFAULT_ROLE` to `{"auth":"none"}`.
-7. No TLS-intercepting proxy — Libex validates Audible's certificate itself, and a proxy that intercepts TLS breaks that.
-8. Whatever VPN you use, its operator can see which regional Audible host each stack calls, when, and how much data crosses each connection. The path, ASIN, and search terms travel over that same link, but encrypted — the operator can't read them.
+Moved to [Egress](https://github.com/LibexHQ/Libex/blob/main/docs/egress.md).
 
 ---
 
@@ -693,7 +399,7 @@ Each egress network is created only by its own stack's compose file, which is wh
 
 Libex is not a drop-in replacement for AudiMeta. Its response objects started from AudiMeta's shapes and field names, and Libex has since grown past it, so some endpoints, parameters and fields differ. To migrate:
 
-1. Deploy Libex using the quick start above
+1. Use [libexdb.com](https://libexdb.com), or [run your own instance](https://github.com/LibexHQ/Libex/blob/main/docs/install.md)
 2. Update your base URL from your AudiMeta instance to your Libex instance
 3. Check the differences below against the calls you depend on
 
@@ -714,65 +420,13 @@ Within Libex, fields and shapes are only ever added to, never removed or changed
 
 ## Self-Hosting Notes
 
-- **PostgreSQL 14 or newer is required.** The compose file above pins `postgres:16-alpine`, so this only concerns you if you're pointing Libex at a database you already run. On an older server chapter writes fail — postgres rejects the jsonb subscript with a type error, not a syntax error — logged as a warning and nothing more: chapters never store, everything else keeps working, and nothing tells you the server is too old
-- **The `pg_trgm` and `unaccent` extensions are required.** From 2.5.0 the startup migration creates `pg_trgm` and from 2.6.0 it creates `unaccent` too (both in the `public` schema), and builds the search indexes the `/db` filters and `/db/search` use. The compose file's `postgres:16-alpine` ships both, so this only concerns you on a database you already run: the role running migrations needs to be able to create them, or someone with that privilege runs `CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public` and `CREATE EXTENSION IF NOT EXISTS unaccent WITH SCHEMA public` first. On a large library the index builds take a while, and the API does not start serving until they finish. After a PostgreSQL major-version upgrade, run `REINDEX` on the indexes with `fold` in their name
-- Libex uses PostgreSQL as both a persistent library and a cache — no Redis required
-- Every book, author, series, narrator, and genre ever requested is stored in a full relational schema and survives cache expiry indefinitely
-- The local library powers the `/db/book` and `/book/sku/{sku}` endpoints and serves as an automatic fallback when Audible is unavailable
-- Cache TTL varies by what is cached, defaulting to `CACHE_TTL` seconds (default 24 hours) unless an endpoint sets its own; expired entries are purged automatically
-- Logs directory: `./logs` (relative to your compose file) — Libex writes a rotating log file to `./logs/libex.log` on the host
-- Log rotation is daily. `LOG_RETENTION_DAYS=7` keeps 7 days of backups. Set to `0` for infinite retention with no rotation
-- **Database seeder:** Off by default, and not part of `docker-compose.yml` at all. It's a separate stack, `docker-compose.seeder.yml`, running its own container (`libex-seeder`) with its own VPN exit — deploy it as its own stack (`docker compose`, Portainer, or similar), after the API stack is up. (Only the API container runs the database migration at startup; the seeder and the other one-off stacks never do, so the API has to be up first.) It expands the local DB so the `/db/*` endpoints have more to return, and runs two independent workers in that one container:
-  - **Expansion** walks author, series, and narrator relationships to discover books you haven't requested yet. Each cycle compounds — a single book fetch can seed hundreds of related books over time. Runs every `SEEDER_INTERVAL_HOURS` (default 24).
-  - **New releases** scans Audible's recent catalog by release date so fresh titles get picked up automatically. It runs on its own worker and its own interval (`SEEDER_NEW_RELEASES_INTERVAL_HOURS`, default 24), so you can have it run more often than the heavier expansion work without waiting behind it. It walks every category in Audible's taxonomy by release date, going as deep as the catalog allows per category.
-  - **Release-window refresh** (optional, `SEEDER_REFRESH_ENABLED`, default off) re-fetches a book's details as its release date nears, since things like the date, cover, narrator, and runtime firm up over time — and keeps checking for 30 days after release, on a tapering cadence, since a title's data is still settling in the weeks just after it comes out. It refreshes more often the closer a book is to its release date on either side — roughly yearly when far out, down to daily right around release — before leaving it alone once the 30 days are up. Runs as a second phase of the new-releases worker.
-
-  Both workers share the same regions and rate limit. They run independently and rate-limit themselves to one Audible request per `SEEDER_REQUEST_DELAY` seconds (default 1.0). Configure `SEEDER_REGIONS` to seed multiple markets (e.g. `us,uk,de`). See **Configuration** above for the seeder stack's full environment.
-
-  Requires `SEEDER_PROXY_URL` — its hostname must contain `seeder`, or the seeder refuses to start rather than risk sending sustained, unattended traffic out through the API's own exit IP.
-
-  To turn it off, stop or remove the `docker-compose.seeder.yml` stack. It's a separate stack, so this has no effect on the API.
-- **Chapter backfill:** a one-off, not a service — `docker-compose.backfill.yml` fills in chapters for stored books that have none checked yet, then exits. Its restart policy is `"no"` on purpose: a finished run should stay finished rather than restart in a loop. Requires its own `BACKFILL_PROXY_URL`, hostname containing `backfill`. Re-run it by redeploying the stack (`docker compose -f docker-compose.backfill.yml up`).
-- **Corpus refresh:** another one-off — `docker-compose.refresh.yml` re-fetches every stored book, for when a fix needs to reach rows Libex already has. It ships running `--dry-run`: it reads the database and prints what it would do, but never calls Audible, until you edit the file to swap in the real command. Requires its own `REFRESH_PROXY_URL`, hostname containing `refresh`. A clean stop can take up to two 300-second write drains, hence its `610s` grace period — cutting a stop short rewinds its resume cursor by a whole page; use `REFRESH_RESUME_FROM` to pick back up after a clean stop.
-- **Backup:** its own stack, `docker-compose.backup.yml`, with no VPN exit — it never talks to Audible, only to Postgres and to whatever destination you configure. With no destination configured it comes up, logs that it has nothing to do, and waits, rather than exiting into a restart loop. Configure an FTPS host, user, password, and path and it starts dumping to schedule (daily at 03:00 UTC by default), keeping a recent tier of dumps plus an older one so a problem noticed late still has something to recover from. FTPS here means explicit FTPS on port 21 (upgraded with `AUTH TLS`), not implicit FTPS on port 990, and the server's certificate has to be supplied and is always verified — there's no setting to skip that.
-- **VPN proxy:** the API's proxy is optional but recommended; the seeder, backfill, and refresh stacks each need their own and won't start without one. See **VPN / Egress** above for what satisfies that and the warnings that apply if you bring your own.
-- **Connection budget:** Postgres is started with `max_connections=200`. The API's 6 workers account for up to 120 of those; the seeder and corpus refresh each add up to 20 more while running, chapter backfill up to 16, and backup none at all (it only shells out to `pg_dump`). Running every stack at once still leaves headroom under 200 — raise `max_connections` in `docker-compose.yml`'s postgres command if you add more Libex stacks against the same database than that.
+Moved. Requirements are in [Install](https://github.com/LibexHQ/Libex/blob/main/docs/install.md#requirements), the jobs are in [Background jobs](https://github.com/LibexHQ/Libex/blob/main/docs/jobs.md), and the connection budget is in [Configuration](https://github.com/LibexHQ/Libex/blob/main/docs/configuration.md#connection-budget).
 
 ---
 
 ## Upgrading a Self-Hosted Instance
 
-If you deployed Libex before the VPN requirement and the backup/backfill/refresh stacks existed — a single `docker-compose.yml` with an optional blank `AUDIBLE_PROXY_URL` and a bundled `libex-backup` service:
-
-1. Optionally set `AUDIBLE_PROXY_URL` in the API stack's `.env` — either the `API_VPN_*` and `API_WG_*` values for the bundled example sidecar, or your own proxy. It is recommended, but the API stack deploys without it.
-2. Redeploy the seeder stack with `SEEDER_PROXY_URL` set the same way (`http://libex-seeder-vpn:8888` with the bundled example sidecar).
-3. Backup moved out of `docker-compose.yml` into its own stack. Remove the old `libex-backup` container — `docker rm -f libex-backup`, or redeploy the API stack with `--remove-orphans` — then deploy `docker-compose.backup.yml` on its own.
-4. The old deployment's `libex-backup-spool` and `libex-backup-ca` volumes are safe to remove once the new backup stack is running, unless you'd put a certificate directly into the CA volume rather than mounting it from a host path.
-5. Relative paths (like `LOGS_PATH`) now resolve against each stack's own compose file rather than a shared project directory — if you relied on several stacks sharing one relative logs path, set the same absolute `LOGS_PATH` in each stack's `.env` instead.
-
-### Upgrading to 2.2.12
-
-From 2.2.12 the API stack deploys without `AUDIBLE_PROXY_URL` again. A blank value sends the API's Audible requests directly and logs that at startup; the seeder, backfill, and refresh stacks still refuse to start without their own proxy.
-
-### Upgrading to 2.2.0
-
-2.2.0 stores a book or series once per region, which changes the database keys. An instance that already holds data has to be prepared first; a fresh, empty database needs none of this. On one that holds data, the 2.2.0 container refuses to start until `finalize` has run.
-
-1. These modes need the image to be 2.1.2 or newer. With the API still up on it, run them one at a time inside the running API container (`docker exec <api-container> python -m scripts.region_keys <mode>`): `expand`, `backfill`, `index`, then `verify --pre-window`. They are additive and the running API is unaffected.
-2. In a short maintenance window with every writer stopped (the API, seeder, backfill and refresh stacks): take a backup, then run `finalize --i-have-stopped-writers`. The API container is stopped by now, so run it as a one-off container from the same 2.1.2 (or newer 2.1.x) image the API was running, with the API's environment and network and the command overridden to `python -m scripts.region_keys finalize --i-have-stopped-writers`. Then deploy 2.2.0. If `index` ran from a version before 2.2.0, the migration builds the genre index itself, which adds about 80 seconds on roughly 10.6 million genre links to the window.
-3. With 2.2.0 up, run `validate` from the 2.2.0 API container (`docker exec <api-container> python -m scripts.region_keys validate`). It needs the 2.2.0 image and does not exist in 2.1.x. It checks the existing rows against the new foreign keys without blocking reads or writes.
-
-`unfinalize --i-have-stopped-writers` undoes `finalize` while still on 2.1.x. Rolling the schema back after 2.2.0 has started refuses once any ASIN is stored under more than one region.
-
----
-
-## Roadmap
-
-None of this has shipped yet, and none of it comes with a date. It is where things are headed.
-
-**Later**
-
-- A documentation site.
+Moved to [Upgrading](https://github.com/LibexHQ/Libex/blob/main/docs/upgrading.md).
 
 ---
 
@@ -796,7 +450,7 @@ Libex is a metadata tool that fetches publicly available information from Audibl
 
 **[AussieNarrator.com](https://aussienarrator.com)** — Additional narrator profile data for Australian and New Zealand narrators. A sister site to NarratorList.com, also maintained by Amy Soakes.
 
-**[Axiom](https://axiom.co)** — Structured logging for the public instance. Axiom provides the observability layer that helps us monitor and improve Libex.
+**[Axiom](https://axiom.co)** — Structured logging for the public instance. Axiom provides the observability layer that helps me monitor and improve Libex.
 
 **[AudiMeta](https://github.com/Vito0912/AudiMeta)** — The original Audible metadata service that inspired Libex and demonstrated the community need for this tooling. Credit to Vito0912 for pioneering this space.
 

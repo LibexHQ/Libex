@@ -28,8 +28,8 @@
 # The admitted set below is `git ls-files` at the top level, minus tests/
 # and the CI-only files: requirements-tooling.txt and its lock are installed
 # by the workflow, never by the image, and the docs site source (docs/,
-# mkdocs.yml, requirements-docs.txt and its lock) is built by docs.yml and
-# published to Pages, so the image has no use for any of it.
+# overrides/, mkdocs.yml, requirements-docs.txt and its lock) is built by
+# docs.yml and published to Pages, so the image has no use for any of it.
 *
 
 !.env.example

@@ -17,12 +17,18 @@
     <div class="sl-card">
       <div class="sl-card__call" aria-label="Call number 025.3 LIB">025.3<br>LIB</div>
       <p class="sl-card__entry">Libex.</p>
-      <p class="sl-card__desc">Libex : a self-hosted Audible metadata server / LibexHQ. — Docker Compose ed. — The same code that runs libexdb.com.</p>
-      <p class="sl-card__desc">5 stacks (API, seeder, chapter backfill, corpus refresh, backup) ; PostgreSQL 16. — 11 regions. — MIT.</p>
-      <ul class="sl-chips" aria-label="Regions">
-        {% for r in ["us","uk","ca","au","de","fr","it","es","jp","in","br"] %}<li>{{ r }}</li>{% endfor %}
-      </ul>
-      <p class="sl-card__tracing">1. Audiobooks — Metadata. 2. Cataloging — Automation. I. Title.</p>
+      <p class="sl-card__title">A self-hosted Audible metadata server. The same code that runs libexdb.com.</p>
+      <dl class="sl-fields">
+        <dt>Publisher</dt><dd>LibexHQ</dd>
+        <dt>Edition</dt><dd>Docker Compose</dd>
+        <dt>Stacks</dt><dd>API · seeder · chapter backfill · corpus refresh · backup</dd>
+        <dt>Database</dt><dd>PostgreSQL 16</dd>
+        <dt>Regions</dt><dd><ul class="sl-chips" aria-label="Regions">
+          {% for r in ["us","uk","ca","au","de","fr","it","es","jp","in","br"] %}<li>{{ r }}</li>{% endfor %}
+        </ul></dd>
+        <dt>Licence</dt><dd>MIT</dd>
+      </dl>
+      <p class="sl-card__tracing">Subjects: Audiobooks — Metadata · Cataloging — Automation</p>
     </div>
 
     <nav class="sl-guides" aria-label="Sections">

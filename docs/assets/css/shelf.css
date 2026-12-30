@@ -273,9 +273,12 @@
 .sl-card__call { position: absolute; top: 1.6rem; left: 2.2rem; font-size: .72rem; line-height: 1.35; color: var(--sl-muted); }
 .sl-card p { margin: 0 0 .55em 5.2rem; max-width: none; }
 .sl-card .sl-card__entry { font-weight: 500; font-size: .82rem; margin-bottom: 2rem; margin-left: 5.2rem; }
-.sl-card__desc { text-indent: 1.6em; }
-.sl-card__tracing { color: var(--sl-muted); text-indent: 1.6em; margin-top: .8rem !important; }
-.md-typeset ul.sl-chips:not([hidden]) { list-style: none; display: flex; flex-wrap: wrap; gap: .3rem; margin: .7rem 0 .4rem 5.2rem !important; padding: 0; }
+.sl-card .sl-card__title { margin-bottom: 1.1rem; }
+.md-typeset dl.sl-fields { display: grid; grid-template-columns: 6.2rem 1fr; gap: .35rem .9rem; margin: 0 0 .4rem 5.2rem; }
+.md-typeset dl.sl-fields dt { margin: 0; font-size: .62rem; letter-spacing: .08em; text-transform: uppercase; color: var(--sl-muted); padding-top: .12rem; }
+.md-typeset dl.sl-fields dd { margin: 0; }
+.sl-card__tracing { color: var(--sl-muted); font-size: .66rem; margin-top: 1.1rem !important; padding-top: .6rem; border-top: 1px dashed var(--sl-edge); }
+.md-typeset ul.sl-chips:not([hidden]) { list-style: none; display: flex; flex-wrap: wrap; gap: .3rem; margin: 0 !important; padding: 0; }
 .md-typeset ul.sl-chips li { margin: 0 !important; list-style: none; padding: .02rem .4rem; border: 1px solid var(--sl-edge); border-radius: 2px; font-size: .62rem; color: var(--sl-muted); line-height: 1.5; }
 
 .sl-guides { position: relative; max-width: 34rem; margin: 1.6rem auto 0; padding-bottom: .5rem; }
@@ -325,7 +328,8 @@
   .sl-holder span { padding: .25rem 1rem; font-size: .8rem; }
   .sl-card { padding: 1.2rem 1rem 2.4rem 1.1rem; transform: none; }
   .sl-card__call { position: static; margin-bottom: .2rem; }
-  .sl-card p, .sl-card .sl-card__entry, .md-typeset ul.sl-chips:not([hidden]) { margin-left: 0 !important; }
+  .sl-card p, .sl-card .sl-card__entry, .md-typeset dl.sl-fields { margin-left: 0 !important; }
+  .md-typeset dl.sl-fields { grid-template-columns: 5rem 1fr; }
   .sl-card .sl-card__entry { margin-bottom: 1rem; }
   .sl-card { background: var(--sl-card); }
   .sl-card__call { border-bottom: 1px solid var(--sl-red); padding-bottom: .3rem; }

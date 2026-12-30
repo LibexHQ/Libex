@@ -40,9 +40,11 @@ jobs:
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
         with:
           python-version: '3.12'
+      # Wheels only: building backrefs from its sdist runs a hatch hook that
+      # fetches from the network, which no hash here would cover.
       - name: Install dependencies
         run: |
-          pip install --require-hashes -r requirements-docs.lock
+          pip install --only-binary=:all: --require-hashes -r requirements-docs.lock
       - name: Build
         run: |
           mkdocs build --strict

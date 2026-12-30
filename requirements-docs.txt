@@ -4,9 +4,10 @@
 #     --python-version 3.12 -o requirements-docs.lock
 #
 # Its own lock and its own install, like the tooling lock: the docs build
-# needs none of the application, and its tree (requests, urllib3, certifi,
-# pyyaml) would collide with the application locks' constraints if the two
-# were resolved together.
+# needs none of the application. It shares requests, urllib3, certifi and
+# pyyaml with requirements.lock at different versions, so resolving the two
+# together would move pins in one or the other. constraints.txt pins only
+# requests and urllib3, for the application, and is not applied here.
 mkdocs-material==9.8.2
 # Held below their newest releases until those are 14 days old.
 backrefs==8.3.2

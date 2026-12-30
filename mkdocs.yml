@@ -1,0 +1,35 @@
+site_name: Libex docs
+site_url: https://docs.libexdb.com/
+repo_url: https://github.com/LibexHQ/Libex
+repo_name: LibexHQ/Libex
+
+# Any warning fails the build, so a broken link or a page missing from nav
+# never reaches the published site.
+strict: true
+
+theme:
+  name: material
+  # System fonts: the default would load Roboto from Google Fonts on every
+  # page view.
+  font: false
+  features:
+    - navigation.sections
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+# Only the built-in search. Material's privacy and social plugins download
+# fonts and images at build time; the build stays offline.
+plugins:
+  - search
+
+nav:
+  - index.md

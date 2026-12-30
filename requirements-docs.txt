@@ -1,0 +1,16 @@
+# The human-edited source for requirements-docs.lock -- what builds the docs
+# site at docs.libexdb.com. Nothing installs this file directly; regenerate with:
+#   uv pip compile requirements-docs.txt --generate-hashes \
+#     --python-version 3.12 -o requirements-docs.lock
+#
+# Its own lock and its own install, like the tooling lock: the docs build
+# needs none of the application, and its tree (requests, urllib3, certifi,
+# pyyaml) would collide with the application locks' constraints if the two
+# were resolved together.
+mkdocs-material==9.8.2
+# Held below their newest releases until those are 14 days old.
+backrefs==8.3.2
+markdown==3.11.4
+platformdirs==4.15.1
+pygments==2.21.0
+pymdown-extensions==14.0

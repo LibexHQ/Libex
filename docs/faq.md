@@ -16,9 +16,13 @@ PostgreSQL 14 or newer, with the `pg_trgm` and `unaccent` extensions. The startu
 
 `/book` asks Audible, and if Audible has delisted a book it no longer returns it. `/db` is Libex's stored copy, which keeps books Audible has removed. A delisted book is served from the `/db` endpoints, for example `/db/book/<ASIN>?region=us`. See [Delisted Books](https://github.com/LibexHQ/Libex#delisted-books) in the README.
 
-## How do I make search include delisted books?
+## How do I make search include books Audible no longer sells?
 
-Set `SEARCH_STORED_FILL_ENABLED=true` in the API stack's environment. It is off by default. On, `/search` and `/{region}/search` add matching stored books that Audible's search no longer returns, each carrying `productState`. It can only be turned on in the environment; no request can switch it on.
+Set `SEARCH_STORED_FILL_ENABLED=true` in the API stack's environment. It is off by default. On, `/search` and `/{region}/search` add matching stored books that Audible still lists but no longer sells and its search leaves out, each carrying `productState`. It can only be turned on in the environment; no request can switch it on.
+
+## What is the difference between a delisted book and one Audible no longer sells?
+
+A delisted book is gone from Audible, so `/book` returns `404` and only `/db` has it. A book Audible no longer sells is still returned by `/book`, with `productState` set to `NOT_AVAILABLE_FOR_PURCHASE`; it is just left out of Audible's search. `SEARCH_STORED_FILL_ENABLED` adds the second kind back into search results. See [Books Audible No Longer Sells](https://github.com/LibexHQ/Libex#books-audible-no-longer-sells) in the README.
 
 ## Why is there almost nothing stored for Italy, India and Brazil?
 

@@ -17,7 +17,7 @@ Each compose file passes its container a fixed list of variables. A variable tha
 | `HEALTHCHECK_HOST` | `localhost` | Host the container's own healthcheck calls. Leave it at `localhost` if you change `PORT` |
 | `LOGS_PATH` | `./logs` | Host path bound to `/app/logs`. See [Logging](logging.md) |
 | `CACHE_TTL` | `86400` | Default cache TTL in seconds (24 hours); some endpoints use their own TTL |
-| `SEARCH_STORED_FILL_ENABLED` | `false` | Let `/search` and `/{region}/search` add matching stored books that Audible's search no longer returns (delisted or unsold). Environment only: no request can turn it on |
+| `SEARCH_STORED_FILL_ENABLED` | `false` | Let `/search` and `/{region}/search` add matching stored books that Audible still lists but no longer sells and its search leaves out. Environment only: no request can turn it on |
 | `LOG_LEVEL` | `INFO` | Log verbosity: `DEBUG`, `INFO`, `WARNING`, or `ERROR` |
 | `LOG_RETENTION_DAYS` | `7` | Days of rotated logs to keep. `0` = infinite, no rotation |
 | `AXIOM_TOKEN` | none | Axiom API token (optional; leave blank to log to stdout and the log file only) |

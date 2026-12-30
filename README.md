@@ -42,7 +42,7 @@ This is what to expect from the public instance. Your own instance is yours to c
 |---|---|
 | Access | Open: no API key, no rate limits beyond what Audible naturally enforces |
 | Cache | A stored copy is served by default (`cache=true`) and can be up to 24 hours old. Pass `cache=false` for a live Audible fetch |
-| Search | `/search` and `/{region}/search` also return matching stored books that Audible's search no longer returns. See [Delisted Books](#delisted-books) |
+| Search | `/search` and `/{region}/search` also return matching stored books that Audible's search no longer returns. See [Books Audible No Longer Sells](#books-audible-no-longer-sells) |
 | Request logging | [Axiom](https://axiom.co), kept for 30 days. See [Logging & Privacy](#logging--privacy) |
 | In front of it | Cloudflare |
 
@@ -52,13 +52,25 @@ This is what to expect from the public instance. Your own instance is yours to c
 
 Audible sometimes removes a book from sale. Once it's gone, Audible's own API stops returning it, so most tools lose it for good. Libex keeps the ones it can.
 
-A delisted book is served from the `/db` endpoints, for example `/db/book/<ASIN>?region=us` or a `/db/book` search. The live `/book` endpoint still returns `404` for it, because Audible no longer has it. On libexdb.com, `/search` and `/{region}/search` also add matching stored books that Audible's search no longer returns, each carrying `productState`, and the Audiobookshelf search can return up to 9 matches instead of 5. On your own instance this is a setting that is off by default; see [Configuration](https://github.com/LibexHQ/Libex/blob/main/docs/configuration.md).
+A delisted book is served from the `/db` endpoints, for example `/db/book/<ASIN>?region=us` or a `/db/book` search. The live `/book` endpoint still returns `404` for it, because Audible no longer has it. On libexdb.com, `/search` and `/{region}/search` also add matching books Audible still lists but no longer sells, which its search leaves out; see [Books Audible No Longer Sells](#books-audible-no-longer-sells).
 
 To list every book I've entered this way, call `GET /db/delisted`. It's paginated like the other `/db` lists, takes an optional `region`, and puts the newest entry first. A book stays on the list after Audible lists it again, because `manualEntry` never resets.
 
 Records I add this way carry `"manualEntry": true`. It stays true even if Audible lists the book again, and from then on Audible's data takes over as normal. `/book` shows it too when it answers from my stored copy, on a cache hit or during an Audible outage; a fresh answer straight from Audible reads `false`.
 
 If a book Audible has delisted is missing from `/db`, [open a Missing book issue](https://github.com/LibexHQ/Libex/issues/new?template=missing-book.yml). I check every report before adding anything: that the book isn't already in `/db`, that Audible really has delisted it, and that the ASIN is a real Audible one. Books that were never sold on Audible aren't accepted.
+
+---
+
+## Books Audible No Longer Sells
+
+A different case from a delisted book: Audible still lists the book and still returns it, but marks it as not for sale. Libex stores these like any other book.
+
+The live `/book` endpoint returns it as normal, with `productState` set to what Audible says (for these, `NOT_AVAILABLE_FOR_PURCHASE`). `isAvailable` is not a reliable way to spot one, so read `productState`. It's Audible's own string, so match it as plain text. If Audible starts selling the book again, the next time Libex fetches it the stored state follows.
+
+Audible's search leaves these books out. On libexdb.com, `/search` and `/{region}/search` add them back when the title, keywords, author or narrator match, with `productState` on each, and the Audiobookshelf search can return up to 9 matches instead of 5. On your own instance this is a setting that is off by default; see [Configuration](https://github.com/LibexHQ/Libex/blob/main/docs/configuration.md).
+
+There's no list of them like `/db/delisted`, and `/db` can't filter on `productState`.
 
 ---
 

@@ -1,0 +1,74 @@
+name: Docs
+
+# pull_request and push only. Never pull_request_target or workflow_run:
+# either can run unmerged code with this repo's token, and the deploy job
+# holds one that can publish the site.
+on:
+  pull_request:
+    paths:
+      - 'docs/**'
+      - 'mkdocs.yml'
+      - 'requirements-docs.*'
+      - '.github/workflows/docs.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - 'mkdocs.yml'
+      - 'requirements-docs.*'
+      - '.github/workflows/docs.yml'
+
+permissions: {}
+
+# One deploy at a time, and a running one is never cut off halfway.
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      # No pip cache: a cache is shared state another workflow run can write,
+      # and nothing restored from it would be hash-checked again here.
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        with:
+          python-version: '3.12'
+      # Wheels only: building backrefs from its sdist runs a hatch hook that
+      # fetches from the network, which no hash here would cover.
+      - name: Install dependencies
+        run: |
+          pip install --only-binary=:all: --require-hashes -r requirements-docs.lock
+      - name: Build
+        run: |
+          mkdocs build --strict
+      - name: Upload site
+        if: github.event_name == 'push'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9  # v5.0.0
+        with:
+          path: site/
+
+  # Deploys exactly what the build job uploaded, and is the only job that can
+  # write to Pages or mint an id token. Pull requests stop at the build.
+  deploy:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - name: Configure Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d  # v6.0.0
+      - name: Deploy
+        id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5.0.1

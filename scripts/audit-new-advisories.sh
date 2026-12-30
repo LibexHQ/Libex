@@ -9,7 +9,7 @@
 # Base ref: LIBEX_AUDIT_BASE, default origin/dev. Run from the repo root, with
 # the tooling venv's pip-audit first on PATH.
 #
-# Each lock is audited on its own: the three locks are deliberately
+# Each lock is audited on its own: the locks are deliberately
 # unsatisfiable together, so they can never go through one pip-audit call.
 #
 # "New" is decided per package by advisory id, ignoring version, so bumping

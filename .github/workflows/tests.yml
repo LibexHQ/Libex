@@ -52,11 +52,13 @@ jobs:
       # never reach production but do run in CI with access to the repo's
       # secrets. The third audits the audit tooling itself: leaving the tool
       # that reports vulnerabilities as the one thing nothing checks is a gap
-      # this slice exists to close.
+      # this slice exists to close. The fourth is the docs site build, which
+      # only docs.yml installs; it is audited here so that a change to it is
+      # held to the same gate as every other lock.
       #
-      # Each lock is audited on its own, never three -r flags on one command:
+      # Each lock is audited on its own, never several -r flags on one command:
       # pip-audit resolves everything it is handed as a single install, and
-      # these three sets are deliberately unsatisfiable together -- the
+      # these sets are deliberately unsatisfiable together -- the
       # application locks are held to constraints.txt while the tooling lock
       # resolves freely. Combining them fails with a pip install error rather
       # than reporting anything.
@@ -94,7 +96,7 @@ jobs:
             base=$(git rev-parse FETCH_HEAD)
           fi
           PATH="$RUNNER_TEMP/tooling/bin:$PATH" LIBEX_AUDIT_BASE="$base" \
-            scripts/audit-new-advisories.sh requirements.lock requirements-dev.lock requirements-tooling.lock
+            scripts/audit-new-advisories.sh requirements.lock requirements-dev.lock requirements-tooling.lock requirements-docs.lock
       # --ignore as well as -m: the dev lock carries testcontainers, and
       # tests/integration/conftest.py starts its container at MODULE IMPORT
       # rather than in a fixture, so deselecting by marker still pays for a

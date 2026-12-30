@@ -20,7 +20,12 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = REPO_ROOT / "scripts" / "audit-new-advisories.sh"
 TESTS_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "tests.yml"
-LOCKS = ("requirements.lock", "requirements-dev.lock", "requirements-tooling.lock")
+LOCKS = (
+    "requirements.lock",
+    "requirements-dev.lock",
+    "requirements-tooling.lock",
+    "requirements-docs.lock",
+)
 
 # Writes the lock's own content as the report, and refuses to run without the
 # flags CI depends on, so dropping either from the script fails these tests.
@@ -210,7 +215,7 @@ def _audit_step():
     return next(s for s in steps if s.get("name") == "Audit dependencies")
 
 
-def test_ci_audits_all_three_locks_through_the_script():
+def test_ci_audits_every_lock_through_the_script():
     run = _audit_step()["run"]
     calls = [line for line in run.replace("\\\n", " ").splitlines() if "audit-new-advisories.sh" in line]
     assert len(calls) == 1, run
@@ -218,3 +223,8 @@ def test_ci_audits_all_three_locks_through_the_script():
     assert "$RUNNER_TEMP/tooling/bin" in calls[0]
     # Bypassing the script with a direct call would put back the old rule.
     assert "pip-audit" not in run.replace("audit-new-advisories", "")
+
+
+def test_every_lock_in_the_repo_is_audited():
+    # A lock added without joining the audit list would ship unaudited.
+    assert sorted(p.name for p in REPO_ROOT.glob("requirements*.lock")) == sorted(LOCKS)

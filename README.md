@@ -22,7 +22,7 @@ Open, unrestricted Audible metadata API for the audiobook automation community.
 </div>
 
 > [!NOTE]
-> **Running your own instance?** Install, configuration, background jobs and upgrading are in the [self-hosting docs](https://github.com/LibexHQ/Libex/tree/main/docs).
+> **Running your own instance?** Install, configuration, background jobs and upgrading are in the [self-hosting docs](https://docs.libexdb.com/).
 
 ---
 
@@ -32,11 +32,11 @@ A free public instance of Libex is available at [Libex](https://libexdb.com)
 
 This instance is maintained by the Libex project and is free for community use. No API key required. No rate limits beyond what Audible naturally enforces.
 
-If you rely on Libex for a project or tool, I recommend self-hosting your own instance for reliability and control. The [self-hosting docs](https://github.com/LibexHQ/Libex/tree/main/docs) cover it.
+If you rely on Libex for a project or tool, I recommend self-hosting your own instance for reliability and control. The [self-hosting docs](https://docs.libexdb.com/) cover it.
 
 ### How libexdb.com is configured
 
-This is what to expect from the public instance. Your own instance is yours to configure, and the [self-hosting docs](https://github.com/LibexHQ/Libex/tree/main/docs) cover what you can change.
+This is what to expect from the public instance. Your own instance is yours to configure, and the [self-hosting docs](https://docs.libexdb.com/) cover what you can change.
 
 | Setting | On libexdb.com |
 |---|---|
@@ -68,7 +68,7 @@ A different case from a delisted book: Audible still lists the book and still re
 
 The live `/book` endpoint returns it as normal, with `productState` set to what Audible says (for these, `NOT_AVAILABLE_FOR_PURCHASE`). `isAvailable` is not a reliable way to spot one, so read `productState`. It's Audible's own string, so match it as plain text. If Audible starts selling the book again, the next time Libex fetches it the stored state follows.
 
-Audible's search leaves these books out. On libexdb.com, `/search` and `/{region}/search` add them back when the title, keywords, author or narrator match, with `productState` on each, and the Audiobookshelf search can return up to 9 matches instead of 5. On your own instance this is a setting that is off by default; see [Configuration](https://github.com/LibexHQ/Libex/blob/main/docs/configuration.md).
+Audible's search leaves these books out. On libexdb.com, `/search` and `/{region}/search` add them back when the title, keywords, author or narrator match, with `productState` on each, and the Audiobookshelf search can return up to 9 matches instead of 5. On your own instance this is a setting that is off by default; see [Configuration](https://docs.libexdb.com/configuration/).
 
 There's no list of them like `/db/delisted`, and `/db` can't filter on `productState`.
 
@@ -116,7 +116,7 @@ Libex exists to be a permanent, community-owned alternative:
 - **Audible-first** — Audible is the source of truth; the local database is a fallback and a cache, not a crutch
 - **Persistent local library** — every book, author, and series ever requested is stored and queryable
 - **All regions** — full support for all Audible markets without language restrictions
-- **Self-hostable** — run your own with Docker Compose; the [self-hosting docs](https://github.com/LibexHQ/Libex/tree/main/docs) show how
+- **Self-hostable** — run your own with Docker Compose; the [self-hosting docs](https://docs.libexdb.com/) show how
 
 ---
 
@@ -199,7 +199,7 @@ list, including Audible and the VPN provider, and what each can see.
 `/redoc` are rendered from assets Libex ships — not from a CDN. Opening them
 contacts nothing but Libex.
 
-**If you self-host:** logging is optional, and nothing leaves your server unless you set `AXIOM_TOKEN`. See [Logging](https://github.com/LibexHQ/Libex/blob/main/docs/logging.md).
+**If you self-host:** logging is optional, and nothing leaves your server unless you set `AXIOM_TOKEN`. See [Logging](https://docs.libexdb.com/logging/).
 
 ---
 
@@ -390,7 +390,7 @@ For the **complete** list across all categories, use the **DB** endpoints (`/db/
 
 Libex is not a drop-in replacement for AudiMeta. Its response objects started from AudiMeta's shapes and field names, and Libex has since grown past it, so some endpoints, parameters and fields differ. To migrate:
 
-1. Use [libexdb.com](https://libexdb.com), or [run your own instance](https://github.com/LibexHQ/Libex/blob/main/docs/install.md)
+1. Use [libexdb.com](https://libexdb.com), or [run your own instance](https://docs.libexdb.com/install/)
 2. Update your base URL from your AudiMeta instance to your Libex instance
 3. Check the differences below against the calls you depend on
 

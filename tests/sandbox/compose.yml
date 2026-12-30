@@ -35,8 +35,16 @@ services:
       - INGEST_SECRET=${LIBEX_SANDBOX_INGEST_DIGEST?}
       # blank goes direct; the outage cases point it at a dead address.
       - AUDIBLE_PROXY_URL=${LIBEX_SANDBOX_PROXY:-}
+      # off like production's default; the fill cases turn it on with an
+      # appended --env-file setting LIBEX_SANDBOX_STORED_FILL=true.
+      - SEARCH_STORED_FILL_ENABLED=${LIBEX_SANDBOX_STORED_FILL:-false}
     volumes:
       - sandbox-logs:/app/logs
+    # Capped so the sandbox can't take the machine down with whatever else is
+    # running; memswap equal to mem means no swap on top. Sized for test_96:
+    # six workers plus six in-container flood processes, each importing the app.
+    mem_limit: 6g
+    memswap_limit: 6g
     depends_on:
       db:
         condition: service_healthy
@@ -50,9 +58,15 @@ services:
       driver: json-file
 
   db:
-    image: postgres:16-alpine
+    # Pinned at production's minor: a 16.14 server refuses the pg_attver
+    # column option a 16.16 dump carries, so the restore fails.
+    image: postgres:16.16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     command: ["postgres", "-c", "max_connections=200"]
     shm_size: 1gb
+    # Held to 6 GB with no swap on top, so a restored production dump under
+    # load can't push the shared machine into an OOM.
+    mem_limit: 6g
+    memswap_limit: 6g
     environment:
       - POSTGRES_DB=libex
       - POSTGRES_USER=libex

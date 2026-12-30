@@ -151,7 +151,7 @@ async def test_real_product_is_not_withheld(async_client):
     (f"/book/{ASIN}", "app.api.routes.books.router.get_book_by_asin", {}),
     (f"/book/{ASIN}/chapters", "app.api.routes.books.router.get_chapters", {}),
     ("/book?asins=" + ASIN, "app.api.routes.books.router.get_books_by_asins", {}),
-    ("/search?title=Dune", "app.api.routes.search.router.search", {}),
+    ("/search?title=Dune", "app.api.routes.search.router.search_with_stored_fill", {}),
 ])
 async def test_upstream_unavailable_from_outage_is_503(async_client, path, target, kwargs):
     with patch(target, new_callable=AsyncMock) as mock:

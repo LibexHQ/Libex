@@ -33,7 +33,7 @@ class Settings(BaseSettings):
 
     # Application
     app_name: str = "Libex"
-    app_version: str = "2.10.0"
+    app_version: str = "2.11.0"
     debug: bool = False
     host: str = "0.0.0.0"
     port: int = 3333
@@ -41,6 +41,11 @@ class Settings(BaseSettings):
     # Cache
     cache_enabled: bool = True
     cache_ttl: int = 86400         # 24 hours default
+
+    # Search stored fill. Env-only: no header or query parameter reads it, so a
+    # caller can never turn it on. Off, a search makes no stored-fill read and
+    # serves exactly today's results.
+    search_stored_fill_enabled: bool = False
 
     # Audible
     default_region: str = "us"

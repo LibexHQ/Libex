@@ -69,6 +69,15 @@ def add_region_option(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def add_stored_fill_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--stored-fill",
+        action="store_true",
+        help="also add the stored books Audible no longer sells, where the search names them, "
+        "needs a local store",
+    )
+
+
 def bounded_int(low: int, high: int) -> Callable[[str], int]:
     """An argparse type for a whole number in low..high. The message is fixed
     so a rejected value is never echoed back."""

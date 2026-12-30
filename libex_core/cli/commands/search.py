@@ -4,7 +4,7 @@
 
 import argparse
 
-from libex_core.cli._args import add_command, add_paging_options, add_region_option
+from libex_core.cli._args import add_command, add_paging_options, add_region_option, add_stored_fill_option
 
 
 def register(subparsers: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
@@ -25,6 +25,7 @@ def register(subparsers: "argparse._SubParsersAction[argparse.ArgumentParser]") 
     ):
         search.add_argument(f"--{field}", help=text)
     search.add_argument("--sort-by", help="the sort order, using the name Audible gives it")
+    add_stored_fill_option(search)
     add_paging_options(search)
     add_region_option(search)
     search.set_defaults(handler=run_search)
@@ -59,6 +60,7 @@ def run_search(args: argparse.Namespace) -> int:
             page=args.page,
             region=args.region,
             store=store,
+            stored_fill=args.stored_fill,
         )
     )
 

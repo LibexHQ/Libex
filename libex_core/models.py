@@ -144,6 +144,17 @@ class AbsBookResponse(BaseModel):
     tags: list[str] | None = None
     genres: list[str] | None = None
     series: list[AbsSeriesRef] | None = None
+    isAvailable: bool = False
+    productState: str | None = Field(
+        default=None,
+        description=(
+            "Audible's own state string for the product, passed through as "
+            "sent, as on a book. A book Audible lists but no longer sells "
+            "shows it here, so read this rather than isAvailable, which "
+            "is true for a stored book nothing has said otherwise about. "
+            "Match it as an opaque string rather than an enum."
+        ),
+    )
 
 
 class AbsSearchResponse(BaseModel):
@@ -173,6 +184,8 @@ def to_abs_book(book: dict) -> AbsBookResponse:
         tags=[g.get("name") for g in genres if g.get("type") == "Tags" and g.get("name")] or None,
         genres=[g.get("name") for g in genres if g.get("type") == "Genres" and g.get("name")] or None,
         series=[AbsSeriesRef(series=s.get("name"), sequence=s.get("position")) for s in series] or None,
+        isAvailable=book.get("isAvailable", False),
+        productState=book.get("productState"),
     )
 
 

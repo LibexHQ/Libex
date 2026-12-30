@@ -19,7 +19,7 @@ from app.api.routes.audible_outage import outage_as_unavailable
 from app.api.routes.cache_param import CacheInertParam, CacheStandardParam, apply_cache_control
 
 # Services
-from app.services.audible.search import search, quick_search
+from app.services.audible.search import quick_search, search_with_stored_fill
 
 # Core
 from app.core.middleware import valid_region
@@ -47,17 +47,27 @@ async def search_books(
     limit: Annotated[int, Query(description="Maximum results", ge=1, le=50)] = 10,
     page: Annotated[int, Query(description="Page number", ge=0, le=9)] = 0,
     # Stays False by default and stays inert -- see cache_param.CacheInertParam.
-    # This route has no cache to read from; search() always fetches live.
+    # This route has no cache to read from. It asks Audible live; with the
+    # stored fill on, some rows come from the store instead.
     cache: CacheInertParam = False,
     session: AsyncSession = Depends(get_session),
 ) -> list[BookResponse]:
-    """Search the Audible catalog. Returns 404 if nothing found, 503 if Audible can't be reached."""
+    """
+    Search the Audible catalog. Returns 404 if nothing found, 503 if Audible can't be reached.
+
+    When I've turned the stored fill on, a search by title, keywords, author or
+    narrator can also return books Audible still lists but no longer sells,
+    set among Audible's own results. Read productState to tell them apart:
+    isAvailable is true for a stored book nothing has said otherwise about.
+    A search Audible answers with nothing can then return 200 with those books
+    instead of 404. With it off, the results are Audible's alone.
+    """
     # query param maps to title if title not provided (AudiMeta behavior)
     effective_title = title or (query if not title else None)
 
     not_found_message = "No books found"
     books = await outage_as_unavailable(
-        search(
+        search_with_stored_fill(
             region, session, effective_title, author, keywords,
             limit, narrator, publisher, products_sort_by, page
         ),
@@ -104,6 +114,12 @@ async def abs_search(
     """
     Regional search for Audiobookshelf compatibility.
     Returns {"matches": [...]} with AbsBookDto format.
+
+    When I've turned the stored fill on, up to nine matches come back instead
+    of five: Audible's, with books it still lists but no longer sells set among
+    them. productState marks those; isAvailable is true for a stored book
+    nothing has said otherwise about, so it can't.
+    A search Audible answers with nothing can then return 200 instead of 404.
     """
     try:
         validated_region = validate_region(region)
@@ -113,7 +129,8 @@ async def abs_search(
     effective_title = title or query
     not_found_message = "No books found"
     books = await outage_as_unavailable(
-        search(validated_region, session, effective_title, author, keywords, 5),
+        search_with_stored_fill(
+            validated_region, session, effective_title, author, keywords, 5, unpaged_cap=9),
         not_found_message,
     )
     if not books:

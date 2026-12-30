@@ -134,9 +134,9 @@ SEARCH = "app.api.routes.search.router."
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("path,service,code,message", [
-    pytest.param("/search?title=x", "search", "not_on_audible", "No books found", id="search_empty"),
+    pytest.param("/search?title=x", "search_with_stored_fill", "not_on_audible", "No books found", id="search_empty"),
     pytest.param("/quick-search?keywords=x", "quick_search", "not_on_audible", "No books found", id="quick_search_empty"),
-    pytest.param("/us/search?title=x", "search", "not_on_audible", "No books found", id="abs_search_empty"),
+    pytest.param("/us/search?title=x", "search_with_stored_fill", "not_on_audible", "No books found", id="abs_search_empty"),
     pytest.param("/us/quick-search/search?keywords=x", "quick_search", "not_on_audible", "No books found", id="abs_quick_search_empty"),
     pytest.param("/zz/search?title=x", None, "invalid_request", "Invalid region: zz", id="abs_search_bad_region"),
     pytest.param("/zz/quick-search/search?keywords=x", None, "invalid_request", "Invalid region: zz", id="abs_quick_bad_region"),
@@ -218,9 +218,9 @@ _OUTAGE_SITES = [
     ("book_chapters", f"/book/{ASIN}/chapters", "books", "get_chapters", _SERVICE_MESSAGE),
     ("book_chapters_legacy", f"/book/chapters/{ASIN}", "books", "get_chapters", _SERVICE_MESSAGE),
     ("book_bulk", f"/book?asins={ASIN}", "books", "get_books_by_asins", _SERVICE_MESSAGE),
-    ("search", "/search?title=x", "search", "search", "No books found"),
+    ("search", "/search?title=x", "search", "search_with_stored_fill", "No books found"),
     ("quick_search", "/quick-search?keywords=x", "search", "quick_search", "No books found"),
-    ("abs_search", "/us/search?title=x", "search", "search", "No books found"),
+    ("abs_search", "/us/search?title=x", "search", "search_with_stored_fill", "No books found"),
     ("abs_quick_search", "/us/quick-search/search?keywords=x", "search", "quick_search", "No books found"),
     ("narrator_books", "/narrator/books?name=Nobody", "narrators", "search", "No books found for narrator: Nobody"),
     ("series_search", "/series/search?name=x", "series", "search_series", _SERVICE_MESSAGE),

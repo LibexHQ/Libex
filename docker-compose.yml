@@ -10,6 +10,7 @@ services:
     environment:
       - DATABASE_URL=postgresql+asyncpg://${DB_USER:-libex}:${DB_PASSWORD}@postgres:5432/${DB_NAME:-libex}
       - CACHE_ENABLED=${CACHE_ENABLED:-true}
+      - SEARCH_STORED_FILL_ENABLED=${SEARCH_STORED_FILL_ENABLED:-false}
       - CACHE_TTL=${CACHE_TTL:-86400}
       - DEFAULT_REGION=${DEFAULT_REGION:-us}
       # optional: blank goes direct, and startup logs which.

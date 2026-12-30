@@ -40,7 +40,7 @@ CANARY = "SBXCANARY-"
 
 # Snapshot-only cases live in their own file so a run in the other mode never
 # collects them: a skip would fail run.sh.
-collect_ignore = [] if MODE == "snapshot" else ["test_90_snapshot.py"]
+collect_ignore = [] if MODE == "snapshot" else ["test_90_snapshot.py", "test_96_search_fill.py"]
 
 _THROTTLED = re.compile(r"status_code: (429|403)|returned (429|403)")
 # One title per marketplace that Audible lists there, for finding a live ASIN.

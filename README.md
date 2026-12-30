@@ -43,7 +43,7 @@ If you rely on Libex for a project or tool, we recommend self-hosting your own i
 
 Audible sometimes removes a book from sale. Once it's gone, Audible's own API stops returning it, so most tools lose it for good. Libex keeps the ones it can.
 
-A delisted book is served only from the `/db` endpoints, for example `/db/book/<ASIN>?region=us` or a `/db/book` search. The live `/books` endpoint still returns `404` for it, because Audible no longer has it.
+A delisted book is served from the `/db` endpoints, for example `/db/book/<ASIN>?region=us` or a `/db/book` search. The live `/books` endpoint still returns `404` for it, because Audible no longer has it. `/search` and `/{region}/search` leave it out too, unless the instance sets `SEARCH_STORED_FILL_ENABLED=true` (off by default): then they add matching stored books Audible's search no longer returns (each carries `productState`), and the Audiobookshelf search can return up to 9 matches instead of 5.
 
 To list every book I've entered this way, call `GET /db/delisted`. It's paginated like the other `/db` lists, takes an optional `region`, and puts the newest entry first. A book stays on the list after Audible lists it again, because `manualEntry` never resets.
 
@@ -159,6 +159,7 @@ services:
     environment:
       - DATABASE_URL=postgresql+asyncpg://${DB_USER:-libex}:${DB_PASSWORD}@postgres:5432/${DB_NAME:-libex}
       - CACHE_ENABLED=${CACHE_ENABLED:-true}
+      - SEARCH_STORED_FILL_ENABLED=${SEARCH_STORED_FILL_ENABLED:-false}
       - CACHE_TTL=${CACHE_TTL:-86400}
       - DEFAULT_REGION=${DEFAULT_REGION:-us}
       # optional: blank goes direct, and startup logs which.
@@ -555,6 +556,7 @@ Copy `.env.example` to `.env` and configure:
 | `DB_BIND` | `127.0.0.1` | Interface Postgres's published port binds to. Loopback only reaches from the same machine (or over an SSH tunnel); set to `0.0.0.0` to reach it from elsewhere — only the Postgres password guards it |
 | `PORT` | `3333` | Host port the API is exposed on |
 | `CACHE_TTL` | `86400` | Default cache TTL in seconds (24 hours); some endpoints use their own TTL |
+| `SEARCH_STORED_FILL_ENABLED` | `false` | Let `/search` and `/{region}/search` add matching stored books that Audible's search no longer returns (delisted or unsold). Environment only |
 | `LOG_LEVEL` | `INFO` | Log verbosity — `DEBUG`, `INFO`, `WARNING`, or `ERROR` |
 | `LOG_RETENTION_DAYS` | `7` | Days of rotated logs to keep. `0` = infinite, no rotation |
 | `AXIOM_TOKEN` | — | Axiom API token (optional — leave blank for stdout only) |

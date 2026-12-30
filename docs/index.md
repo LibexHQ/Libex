@@ -1,1 +1,1 @@
-The Libex documentation is on its way.
+Documentation for running your own Libex instance.

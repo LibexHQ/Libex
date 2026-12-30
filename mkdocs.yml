@@ -6,6 +6,9 @@ repo_name: LibexHQ/Libex
 # Any warning fails the build, so a broken link or a page missing from nav
 # never reaches the published site.
 strict: true
+validation:
+  nav:
+    omitted_files: warn
 
 theme:
   name: material

@@ -3,7 +3,9 @@
 This notice covers the public Libex API at [libexdb.com](https://libexdb.com).
 It sets out what the service records about the requests it receives, why, who
 else handles that data, how long it is kept, and what you can ask me to do
-about it.
+about it. It also covers the self-hosting guide at
+[docs.libexdb.com](https://docs.libexdb.com), which is a separate site
+([The documentation site](#the-documentation-site)).
 
 If you run Libex yourself, or build the `libex_core` library into an
 application, you decide what is recorded, not me. See
@@ -41,6 +43,9 @@ service behaves. It is not legal advice.
 - **Missing book reports stay on GitHub.** A book added by hand from a report
   holds its metadata only, never who reported it
   ([Reports of missing books](#reports-of-missing-books)).
+- **The documentation site is hosted by GitHub**, which sees your visits, and
+  your browser asks GitHub for the repository's release and star counts
+  ([The documentation site](#the-documentation-site)).
 
 ## Who operates the service
 
@@ -99,11 +104,11 @@ About these fields:
   string.
 - **Browser preflight (`OPTIONS`) requests** are answered before logging runs
   and are not recorded.
-- **Documentation pages and README badges are logged like any other request.**
-  This covers `/docs`, `/redoc`, `/openapi.json`, the files under `/static`,
-  and the statistics badges at `/db/stats/badge/`. The Libex README displays
-  those badges, so viewing the README produces request lines here even though
-  the viewer never knowingly called the API.
+- **The API's documentation pages and README badges are logged like any other
+  request.** This covers `/docs`, `/redoc`, `/openapi.json`, the files under
+  `/static`, and the statistics badges at `/db/stats/badge/`. The Libex README
+  displays those badges, so viewing the README produces request lines here even
+  though the viewer never knowingly called the API.
 
 ### Query parameters and search text
 
@@ -294,9 +299,9 @@ and carries this traffic. Based on how that software documents its behaviour
   periodic connectivity check, and a check on GitHub for newer releases of
   itself. None of these carries anything from your request.
 
-**Documentation pages.** `/docs` and `/redoc` are built from files Libex serves
-itself. Libex's own stylesheet, logo and favicon are committed to the
-repository. The Swagger UI and ReDoc bundles are downloaded once, at pinned
+**The API's documentation pages.** `/docs` and `/redoc` are built from files
+Libex serves itself. Libex's own stylesheet, logo and favicon are committed to
+the repository. The Swagger UI and ReDoc bundles are downloaded once, at pinned
 versions, when the image is built, and each is checked against a recorded
 checksum. Opening these pages contacts no third party: no CDN, font service or
 externally hosted icon. The pages do contain ordinary outbound links, such as
@@ -345,6 +350,26 @@ requests.
   remove it from the issue is up to GitHub. I can delete the whole issue if you
   ask, on the issue or by the email address in [`SECURITY.md`](SECURITY.md).
   Deleting it doesn't change the book's record, which holds nothing about you.
+
+## The documentation site
+
+The self-hosting guide at [docs.libexdb.com](https://docs.libexdb.com) is a
+static site. It isn't served by Libex, so visiting it never reaches Libex's
+logs.
+
+- **GitHub** hosts it on GitHub Pages, so it receives each page request,
+  including your IP address, under GitHub's own policy.
+- **GitHub's API.** The header shows the repository's latest release and its
+  star and fork counts. Your browser fetches them from `api.github.com` itself,
+  once per browser session, so GitHub also sees your IP address and that the
+  request came from this site.
+- **Nothing else, in a current browser.** Fonts, scripts, stylesheets, images
+  and the search index come from the site itself, and searching happens in
+  your browser. There are no analytics and no cookies. Your light or dark
+  choice is kept in your browser's local storage and never sent anywhere.
+- **The one exception** is a browser too old to have `ResizeObserver`
+  (roughly anything from before 2020). The site's theme then loads a
+  replacement script from `unpkg.com`, which sees your IP address.
 
 ## Retention
 
@@ -424,10 +449,10 @@ What the software does as shipped:
   HTTPS proxy will do, and choosing a VPN provider, and what that provider
   logs, is up to you. The startup log line shows which mode is in use.
   Either way, search terms go to Audible and nothing about your users does.
-- **Documentation pages** are served from your own copy of the assets, which
-  `scripts/fetch_docs_assets.sh` downloads and verifies during the Docker
-  build. If that step hasn't run, the pages come up blank rather than loading
-  from a CDN.
+- **The API's documentation pages** are served from your own copy of the
+  assets, which `scripts/fetch_docs_assets.sh` downloads and verifies during
+  the Docker build. If that step hasn't run, the pages come up blank rather
+  than loading from a CDN.
 - **README badges point at the public instance.** In a fork, anyone viewing
   your README fetches them from `libexdb.com`, and the fetch is logged there
   under this notice. Your instance serves the same routes, so point the badges

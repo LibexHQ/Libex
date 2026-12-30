@@ -10,7 +10,7 @@ The code, endpoints and response shapes are the same. What you'll notice as a ca
 
 - Your library starts empty. Stored-book lists (`/db/*`, including `/db/new-releases` and `/db/coming-soon`) hold what your instance has fetched, and are only as complete as what you've requested or seeded.
 - The stored search fill is off by default. Set `SEARCH_STORED_FILL_ENABLED=true` for `/search` and `/{region}/search` to add stored books Audible no longer returns.
-- `CACHE_TTL` defaults to 86400 seconds (24 hours), the same as the public instance.
+- `CACHE_TTL` defaults to 86400 seconds (24 hours). For what the public instance runs, see [How libexdb.com is configured](https://github.com/LibexHQ/Libex#how-libexdbcom-is-configured).
 - Logging, and what leaves your server, is yours to decide. See [Logging](logging.md).
 - Libex has no accounts, keys or rate limits, on your instance as on libexdb.com.
 

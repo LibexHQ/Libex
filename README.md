@@ -111,12 +111,6 @@ Libex exists to be a permanent, community-owned alternative:
 
 ---
 
-## Quick Start
-
-Moved to [Install](https://github.com/LibexHQ/Libex/blob/main/docs/install.md).
-
----
-
 ## Run It Locally
 
 `libex-core` is the same Audible lookups as a Python package and a command-line tool, with no server involved: books, chapters, series, authors, narrators, search and new releases, in all eleven regions, with an optional local database.
@@ -383,18 +377,6 @@ For the **complete** list across all categories, use the **DB** endpoints (`/db/
 
 ---
 
-## Configuration
-
-Moved to [Configuration](https://github.com/LibexHQ/Libex/blob/main/docs/configuration.md).
-
----
-
-## VPN / Egress
-
-Moved to [Egress](https://github.com/LibexHQ/Libex/blob/main/docs/egress.md).
-
----
-
 ## Migrating from AudiMeta
 
 Libex is not a drop-in replacement for AudiMeta. Its response objects started from AudiMeta's shapes and field names, and Libex has since grown past it, so some endpoints, parameters and fields differ. To migrate:
@@ -415,18 +397,6 @@ Differences you may hit:
 - Some smaller differences in defaults and null handling.
 
 Within Libex, fields and shapes are only ever added to, never removed or changed, so a client that works today keeps working.
-
----
-
-## Self-Hosting Notes
-
-Moved. Requirements are in [Install](https://github.com/LibexHQ/Libex/blob/main/docs/install.md#requirements), the jobs are in [Background jobs](https://github.com/LibexHQ/Libex/blob/main/docs/jobs.md), and the connection budget is in [Configuration](https://github.com/LibexHQ/Libex/blob/main/docs/configuration.md#connection-budget).
-
----
-
-## Upgrading a Self-Hosted Instance
-
-Moved to [Upgrading](https://github.com/LibexHQ/Libex/blob/main/docs/upgrading.md).
 
 ---
 

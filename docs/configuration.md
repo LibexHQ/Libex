@@ -20,7 +20,7 @@ Each compose file passes its container a fixed list of variables. A variable tha
 | `SEARCH_STORED_FILL_ENABLED` | `false` | Let `/search` and `/{region}/search` add matching stored books that Audible's search no longer returns (delisted or unsold). Environment only: no request can turn it on |
 | `LOG_LEVEL` | `INFO` | Log verbosity: `DEBUG`, `INFO`, `WARNING`, or `ERROR` |
 | `LOG_RETENTION_DAYS` | `7` | Days of rotated logs to keep. `0` = infinite, no rotation |
-| `AXIOM_TOKEN` | none | Axiom API token (optional; leave blank for stdout only) |
+| `AXIOM_TOKEN` | none | Axiom API token (optional; leave blank to log to stdout and the log file only) |
 | `AXIOM_DATASET` | `libex` | Axiom dataset name |
 | `AUDIBLE_PROXY_URL` | blank | Optional, recommended. Proxy URL for outbound Audible requests only. Blank, the API calls Audible directly from your host and logs that at startup. Set, Audible sees the proxy's address instead of the one your API answers on. Only `http://` and `https://` are supported; any other scheme, or a value that doesn't parse as a proxy URL, refuses to start rather than send traffic out unproxied. API serving, the database, and logging are unaffected either way. See [Egress](egress.md) |
 | `SEED_SECRET` | none | SHA-256 hex digest (64 characters) of the bearer token for the internal seed endpoint. Empty, or anything that isn't a 64-character hex digest (such as an old PBKDF2 hash), disables the endpoint. Generate with `python -m app.api.routes.internal.router` |
@@ -52,7 +52,7 @@ The seeder is not part of the API stack. It deploys as its own stack, with its o
 | `LOGS_PATH` | `./logs` | Host path bound to `/app/logs` |
 | `LOG_RETENTION_DAYS` | `7` | Days of rotated logs to keep. `0` = infinite, no rotation |
 | `LOG_LEVEL` | `INFO` | Log verbosity: `DEBUG`, `INFO`, `WARNING`, or `ERROR` |
-| `AXIOM_TOKEN` | none | Axiom API token (optional; leave blank for stdout only) |
+| `AXIOM_TOKEN` | none | Axiom API token (optional; leave blank to log to stdout and the log file only) |
 | `AXIOM_DATASET` | `libex` | Axiom dataset name |
 
 `DB_PASSWORD` and `SEEDER_PROXY_URL` have no default in `docker-compose.seeder.yml`. A missing one fails the stack deploy naming the variable, rather than starting a container that can't connect. The VPN container's variables (`SEEDER_VPN_*`, `SEEDER_WG_*`) are in [Egress](egress.md).
@@ -69,7 +69,7 @@ A one-off job, not a long-running service: it fills in chapters for stored books
 | `DB_NAME` | `libex` | PostgreSQL database name |
 | `LOGS_PATH` | `./logs` | Host path bound to `/app/logs` |
 | `LOG_RETENTION_DAYS` | `7` | Days of rotated logs to keep. `0` = infinite, no rotation |
-| `AXIOM_TOKEN` | none | Axiom API token (optional; leave blank for stdout only) |
+| `AXIOM_TOKEN` | none | Axiom API token (optional; leave blank to log to stdout and the log file only) |
 | `AXIOM_DATASET` | `libex` | Axiom dataset name |
 
 Log level is fixed at `INFO` in this stack, not operator-configurable. The mechanism that backs off when Audible starts rate-limiting reads its own `WARNING` lines. The VPN container's variables (`BACKFILL_VPN_*`, `BACKFILL_WG_*`) are in [Egress](egress.md).
@@ -88,7 +88,7 @@ Another one-off job: it re-fetches every stored book so a fix reaches existing r
 | `CACHE_TTL` | `86400` | Shared with the API stack. Both write into the same cache table |
 | `LOGS_PATH` | `./logs` | Host path bound to `/app/logs` |
 | `LOG_RETENTION_DAYS` | `7` | Days of rotated logs to keep. `0` = infinite, no rotation |
-| `AXIOM_TOKEN` | none | Axiom API token (optional; leave blank for stdout only) |
+| `AXIOM_TOKEN` | none | Axiom API token (optional; leave blank to log to stdout and the log file only) |
 | `AXIOM_DATASET` | `libex` | Axiom dataset name |
 
 Log level is fixed at `INFO` in this stack. The resume cursor is an `INFO` line, and the aborts on sustained rate-limiting or server errors only fire on lines that level lets through. Stop it with `docker stop -t 610 libex-refresh-corpus` (or stop the stack; its `stop_grace_period` is already `610s`). A stop can spend up to two 300-second write drains, and cutting it short rewinds the resume cursor by a whole page. The VPN container's variables (`REFRESH_VPN_*`, `REFRESH_WG_*`) are in [Egress](egress.md).
@@ -124,7 +124,7 @@ Its own stack, with no VPN. It talks only to Postgres and to your backup destina
 | `LOGS_PATH` | `./logs` | Host path bound to `/app/logs` |
 | `LOG_RETENTION_DAYS` | `7` | Days of rotated logs to keep. `0` = infinite, no rotation |
 | `LOG_LEVEL` | `INFO` | Log verbosity: `DEBUG`, `INFO`, `WARNING`, or `ERROR` |
-| `AXIOM_TOKEN` | none | Axiom API token (optional; leave blank for stdout only) |
+| `AXIOM_TOKEN` | none | Axiom API token (optional; leave blank to log to stdout and the log file only) |
 | `AXIOM_DATASET` | `libex` | Axiom dataset name |
 
 There is no `BACKUP_ENABLED`. What turns backups on is configuration. Leave the FTPS settings blank and the stack runs with nothing to do; fill in a host, user, password, and path and it starts backing up to schedule. A misspelled `BACKUP_*` name sets nothing and raises no error. The container's startup log line names the destination it actually resolved, so check that after a change.

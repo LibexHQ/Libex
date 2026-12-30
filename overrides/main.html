@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+
+{% set calls = {
+  "index.md": "", "install.md": "INS", "configuration.md": "CON",
+  "egress.md": "EGR", "jobs.md": "JOB", "upgrading.md": "UPG",
+  "logging.md": "LOG", "library.md": "CLI", "faq.md": "FAQ"
+} %}
+
+{% block content %}
+  {% if page.is_homepage %}
+  <section class="sl-drawer" aria-label="Catalog card for Libex">
+    <div class="sl-front" aria-hidden="true">
+      <div class="sl-holder"><span>LIBEX</span></div>
+      <div class="sl-pull"></div>
+    </div>
+
+    <div class="sl-card">
+      <div class="sl-card__call" aria-label="Call number 025.3 LIB">025.3<br>LIB</div>
+      <p class="sl-card__entry">Libex.</p>
+      <p class="sl-card__desc">Libex : a self-hosted Audible metadata server / LibexHQ. — Docker Compose ed. — The same code that runs libexdb.com.</p>
+      <p class="sl-card__desc">5 stacks (API, seeder, chapter backfill, corpus refresh, backup) ; PostgreSQL 16. — 11 regions. — MIT.</p>
+      <ul class="sl-chips" aria-label="Regions">
+        {% for r in ["us","uk","ca","au","de","fr","it","es","jp","in","br"] %}<li>{{ r }}</li>{% endfor %}
+      </ul>
+      <p class="sl-card__tracing">1. Audiobooks — Metadata. 2. Cataloging — Automation. I. Title.</p>
+    </div>
+
+    <nav class="sl-guides" aria-label="Sections">
+      {% for href, label, code in [
+        ("install/", "Install", "INS"),
+        ("configuration/", "Configuration", "CON"),
+        ("egress/", "Egress", "EGR"),
+        ("jobs/", "Background jobs", "JOB"),
+        ("upgrading/", "Upgrading", "UPG"),
+        ("faq/", "FAQ", "FAQ")
+      ] %}
+      <a class="sl-guide" style="--i: {{ loop.index0 }}" href="{{ href }}"><span class="sl-guide__tab"><span class="sl-guide__code">{{ code }}</span>{{ label }}</span></a>
+      {% endfor %}
+    </nav>
+  </section>
+  {% else %}
+  <div class="sl-slug" aria-label="Call number">025.3<br>LIB<br>{{ calls.get(page.file.src_path, "") }}</div>
+  {% endif %}
+  {{ super() }}
+{% endblock %}
+
+{% block footer %}
+  <div class="sl-due">
+    <div class="sl-due__stamp" aria-label="Date due {{ build_date_utc.strftime('%d %b %Y') }}">
+      <span class="sl-due__word">Due</span>
+      <span class="sl-due__date">{{ build_date_utc.strftime('%d %b %Y') | upper }}</span>
+    </div>
+    <p class="sl-due__colophon">Set in IBM Plex Serif, Sans Condensed and Mono. Filed under 025.3, cataloging.</p>
+  </div>
+  {{ super() }}
+{% endblock %}

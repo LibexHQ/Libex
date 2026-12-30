@@ -1,0 +1,64 @@
+site_name: Libex self-hosting
+site_description: Running your own Libex, the Audible metadata server
+site_url: https://docs.libexdb.com/
+repo_url: https://github.com/LibexHQ/Libex
+repo_name: LibexHQ/Libex
+
+# Any warning fails the build, so a broken link or a page missing from nav
+# never reaches the published site.
+strict: true
+validation:
+  nav:
+    omitted_files: warn
+
+theme:
+  name: material
+  custom_dir: overrides
+  # IBM Plex is served from docs/assets/fonts; the default would load Roboto
+  # from Google Fonts on every page view.
+  font: false
+  logo: assets/logo.png
+  favicon: assets/favicon.png
+  features:
+    - navigation.footer
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+
+extra_css:
+  - assets/css/shelf.css
+
+# Only the built-in search. Material's privacy and social plugins download
+# fonts and images at build time; the build stays offline.
+plugins:
+  - search
+
+markdown_extensions:
+  - attr_list
+  - md_in_html
+  - tables
+  - admonition
+  - pymdownx.details
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - toc:
+      permalink: false
+
+nav:
+  - Home: index.md
+  - Install: install.md
+  - Configuration: configuration.md
+  - Egress: egress.md
+  - Background jobs: jobs.md
+  - Upgrading: upgrading.md
+  - Logging: logging.md
+  - Library and CLI: library.md
+  - FAQ: faq.md

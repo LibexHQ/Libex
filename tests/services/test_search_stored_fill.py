@@ -18,7 +18,7 @@ import pytest
 # Local
 from libex_core.exceptions import AudibleAPIException, NotFoundException
 from libex_core.lookup import _fill
-from libex_core.storage.read.search import FillScan
+from libex_core.storage.read.search import FILL_STATEMENT_TIMEOUT_MS, FillScan
 from app.services.audible import search as hosted
 
 ALL_REGIONS = ["us", "uk", "ca", "au", "de", "fr", "it", "es", "jp", "in", "br"]
@@ -212,6 +212,10 @@ async def test_the_fill_runs_on_its_own_sessions_within_the_hosted_budget(on, sl
     kwargs = fill.call_args.kwargs
     assert kwargs["timeout"] == hosted.STORED_FILL_TIMEOUT_SECONDS == 1.0
     assert (kwargs["read_candidates"], kwargs["hydrate"]) == ("read", "hydrate")
+
+
+def test_the_postgres_statement_limit_sits_below_the_hosted_fill_budget():
+    assert FILL_STATEMENT_TIMEOUT_MS / 1000 < hosted.STORED_FILL_TIMEOUT_SECONDS
 
 
 @pytest.mark.asyncio

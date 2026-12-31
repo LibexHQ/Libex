@@ -569,8 +569,9 @@ FILL_STATEMENT_TIMEOUT_MS = 800
 # unsold) over 929 title reads: the must-hit battery tops out at 138
 # candidates, series names at 251 (us "Halo", ca "Star Wars: Legends") and a
 # series name with its position at 209, and no read that finished inside the
-# then 300 ms timeout returned more than 209. What passes 500 is a one-word flood
-# ("Le" 4,925, "Life" 3,197, "The" 25,321), which the timeout would take anyway.
+# old 300 ms timeout returned more than 209. What passes 500 is a one-word flood
+# ("Le" 4,925, "Life" 3,197, "The" 25,321), which this cap turns away whatever
+# the timeout is.
 FILL_MAX_SCAN = 500
 
 # A person's unsold books are read in series order, at most this many.

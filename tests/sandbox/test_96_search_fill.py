@@ -569,7 +569,7 @@ def test_numbered_siblings_add_their_own_book_and_none_of_their_neighbours(on, c
     for c in by_kind(cases, "sibling"):
         got = on.battery[c["id"]]
         if got.fill and got.fill["skipped"] and got.fill["reason"] == "timeout":
-            # Hundreds of same-titled candidates leave this read near the 500 ms limit on a loaded host: the designed degrade.
+            # Hundreds of same-titled candidates leave this read near the fill's time limit on a loaded host: the designed degrade.
             timed_out.append(c["id"])
             continue
         assert [r["asin"] for r in fills_of(got) if r["asin"] in c["expect"]] == c["expect"], c["id"]

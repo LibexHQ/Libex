@@ -569,7 +569,7 @@ def test_numbered_siblings_add_their_own_book_and_none_of_their_neighbours(on, c
     for c in by_kind(cases, "sibling"):
         got = on.battery[c["id"]]
         if got.fill and got.fill["skipped"] and got.fill["reason"] == "timeout":
-            # Hundreds of same-titled candidates leave this read near the 500 ms limit on a loaded host: the designed degrade.
+            # Hundreds of same-titled candidates leave this read near the fill's time limit on a loaded host: the designed degrade.
             timed_out.append(c["id"])
             continue
         assert [r["asin"] for r in fills_of(got) if r["asin"] in c["expect"]] == c["expect"], c["id"]
@@ -659,7 +659,7 @@ def test_a_person_search_serves_only_that_persons_books(on, cases, evidence):
         if fills:
             filled.append(c["id"])
         else:
-            # A read over the 300 ms limit degrades to Audible's page, as designed; anything else is a miss.
+            # A read over the 800 ms limit degrades to Audible's page, as designed; anything else is a miss.
             assert got.fill["skipped"] and got.fill["reason"] in ("timeout", "broad"), c["id"]
             degraded[c["id"]] = got.fill["reason"]
     evidence["person_searches"] = {"filled": filled, "degraded": degraded}
@@ -872,7 +872,7 @@ def test_candidate_reads_stay_correct_from_one_to_sixty_at_once(sbx, evidence):
             assert row["wrong"] == 0, (cls, n)
     for cls in ("selective", "wrong"):
         one = result["classes"][cls]["1"]
-        # A read over its 300 ms limit is the designed degrade, and on a loaded host one in sixty happens.
+        # A read over its 800 ms limit is the designed degrade, and on a loaded host one in sixty happens.
         assert set(one["outcomes"]) <= {"ok", "timeout"}, cls
         assert one["outcomes"]["ok"] >= 0.95 * one["n"], cls
     # Postgres is set to 200 connections.

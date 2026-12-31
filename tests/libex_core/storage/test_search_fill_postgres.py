@@ -376,8 +376,8 @@ async def test_the_timeout_is_the_first_statement_and_the_read_is_timed_and_read
     seen = _record(engine)
     async with AsyncSession(engine) as s:
         await search.fill_title_candidates(s, "us", "Atlantis Complex")
-        assert seen[0] == "SET LOCAL statement_timeout = 300"
-        assert (await s.execute(text("SHOW statement_timeout"))).scalar() == "300ms"
+        assert seen[0] == "SET LOCAL statement_timeout = 800"
+        assert (await s.execute(text("SHOW statement_timeout"))).scalar() == "800ms"
         assert (await s.execute(text("SHOW transaction_read_only"))).scalar() == "on"
         with pytest.raises(DBAPIError):
             await s.execute(text("DELETE FROM books"))
@@ -387,7 +387,7 @@ async def test_the_person_read_is_timed_first_and_read_only_too(engine):
     seen = _record(engine)
     async with AsyncSession(engine) as s:
         await search.fill_person_candidates(s, "us", author="Eoin Colfer")
-        assert seen[0] == "SET LOCAL statement_timeout = 300"
+        assert seen[0] == "SET LOCAL statement_timeout = 800"
         assert (await s.execute(text("SHOW transaction_read_only"))).scalar() == "on"
 
 
@@ -397,7 +397,7 @@ async def test_the_hydration_is_timed_first_and_read_only_too(engine):
     seen = _record(engine)
     async with AsyncSession(engine) as s:
         assert await search.hydrate_fill_books(s, page)
-        assert seen[0] == "SET LOCAL statement_timeout = 300"
+        assert seen[0] == "SET LOCAL statement_timeout = 800"
         assert (await s.execute(text("SHOW transaction_read_only"))).scalar() == "on"
     seen.clear()
     async with AsyncSession(engine) as s:

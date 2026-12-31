@@ -119,7 +119,7 @@ Requests leave from your own machine, so it asks you to choose a proxy or direct
 
 ## Logging & Privacy
 
-**Libex does not record who calls it.** No IP address is logged, whether in full, truncated or hashed, and nothing that identifies a person is written anywhere. The user agent is logged, and it names software, not people (see below). Search text is stripped from the log
+**Libex does not record who calls it.** No IP address is logged, whether in full, truncated or hashed, and nothing about your connection is recorded. The one request header logged is the user agent, which normally names client software (see below). Search text is stripped from the log
 lines Libex writes about a request, with one exception noted below. See
 [PRIVACY.md](PRIVACY.md) for the full policy.
 
@@ -129,7 +129,7 @@ The public instance uses [Axiom](https://axiom.co) for structured request loggin
 - Request method, path, and status code
 - Response time
 - Query parameters, allowlisted by name and value. Structural params (`region`, `limit`, `page`, `sort`, filters) keep their values. Anything a caller typed (`name`, `keywords`, `title`, `author`) keeps its name but its value becomes `REDACTED`. A name Libex doesn't recognise is dropped, and only a count of them (`_unrecognised=N`) is kept. A structural value that looks unsafe (too long, or containing `;`, `=` or control characters) also becomes `REDACTED`
-- User agent. It names client *software*, not a person, and with no address logged beside it there's nothing to tie it back to an individual
+- User agent, logged as sent. It normally names client *software*, not a person, and with no address logged beside it there's nothing to tie it back to an individual
 - The process id of the worker that handled the request. It belongs to the server, is the same for every request that worker serves, and has nothing to do with who sent them
 - A request id, a random value generated for each request and echoed back in the `X-Request-Id` response header so you can quote it in a bug report. It's never taken from a header you send and is never reused
 - Whether the response was complete and, if not, why, plus where its data came from (Audible, cache, DB, or a mix). These are the `X-Libex-Complete`, `X-Libex-Incomplete-Reason` and `X-Libex-Source` values described under Response headers in [API Behavior](#api-behavior). They describe what Libex sent back, not who asked for it

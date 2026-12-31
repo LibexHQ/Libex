@@ -28,21 +28,15 @@ Open, unrestricted Audible metadata API for the audiobook automation community.
 
 ## Public Instance
 
-A free public instance of Libex is available at [Libex](https://libexdb.com)
-
-This instance is maintained by the Libex project and is free for community use. No API key required. No rate limits beyond what Audible naturally enforces.
-
-If you rely on Libex for a project or tool, I recommend self-hosting your own instance for reliability and control. The [self-hosting docs](https://docs.libexdb.com/) cover it.
+[libexdb.com](https://libexdb.com) is free for anyone to use, with no API key and no rate limits beyond what Audible enforces. If a project of yours depends on Libex, I recommend running your own instance for reliability and control; the [self-hosting docs](https://docs.libexdb.com/) cover it.
 
 ### How libexdb.com is configured
 
-This is what to expect from the public instance. Your own instance is yours to configure, and the [self-hosting docs](https://docs.libexdb.com/) cover what you can change.
-
 | Setting | On libexdb.com |
 |---|---|
-| Access | Open: no API key, no rate limits beyond what Audible naturally enforces |
-| Cache | A stored copy is served by default (`cache=true`) and can be up to 24 hours old. Pass `cache=false` for a live Audible fetch |
-| Search | `/search` and `/{region}/search` also return matching stored books that Audible's search no longer returns. See [Books Audible No Longer Sells](#books-audible-no-longer-sells) |
+| Access | No API key, no rate limits beyond what Audible enforces |
+| Cache | A stored copy is served by default (`cache=true`) and can be up to 24 hours old. Pass `cache=false` (where a route takes it) for a live Audible fetch |
+| Search | `/search` and `/{region}/search` also return matching stored books Audible still lists but no longer sells, which its own search leaves out; see [Books Audible No Longer Sells](#books-audible-no-longer-sells) |
 | Request logging | [Axiom](https://axiom.co), kept for 30 days. See [Logging & Privacy](#logging--privacy) |
 | In front of it | Cloudflare |
 
@@ -52,11 +46,11 @@ This is what to expect from the public instance. Your own instance is yours to c
 
 Audible sometimes removes a book from sale. Once it's gone, Audible's own API stops returning it, so most tools lose it for good. Libex keeps the ones it can.
 
-A delisted book is served from the `/db` endpoints, for example `/db/book/<ASIN>?region=us` or a `/db/book` search. The live `/book` endpoint still returns `404` for it, because Audible no longer has it. On libexdb.com, `/search` and `/{region}/search` also add matching books Audible still lists but no longer sells, which its search leaves out; see [Books Audible No Longer Sells](#books-audible-no-longer-sells).
+A delisted book is served from the `/db` endpoints, for example `/db/book/<ASIN>?region=us` or a `/db/book` search. The live `/book` endpoint still returns `404` for it, because Audible no longer has it. Books Audible still lists but no longer sells are a different case; see [Books Audible No Longer Sells](#books-audible-no-longer-sells).
 
-To list every book I've entered this way, call `GET /db/delisted`. It's paginated like the other `/db` lists, takes an optional `region`, and puts the newest entry first. A book stays on the list after Audible lists it again, because `manualEntry` never resets.
+To list every book I've entered this way, call `GET /db/delisted`. It's paginated like the other `/db` lists, takes an optional `region`, and puts the newest entry first. A book stays on the list after Audible lists it again.
 
-Records I add this way carry `"manualEntry": true`. It stays true even if Audible lists the book again, and from then on Audible's data takes over as normal. `/book` shows it too when it answers from my stored copy, on a cache hit or during an Audible outage; a fresh answer straight from Audible reads `false`.
+Records I add this way carry `"manualEntry": true`. It stays true even if Audible lists the book again, though from then on Audible's data takes over as normal. `/book` shows the flag when it answers from my stored copy, on a cache hit or during an Audible outage. A fresh answer straight from Audible reads `false`.
 
 If a book Audible has delisted is missing from `/db`, [open a Missing book issue](https://github.com/LibexHQ/Libex/issues/new?template=missing-book.yml). I check every report before adding anything: that the book isn't already in `/db`, that Audible really has delisted it, and that the ASIN is a real Audible one. Books that were never sold on Audible aren't accepted.
 
@@ -66,7 +60,7 @@ If a book Audible has delisted is missing from `/db`, [open a Missing book issue
 
 A different case from a delisted book: Audible still lists the book and still returns it, but marks it as not for sale. Libex stores these like any other book.
 
-The live `/book` endpoint returns it as normal, with `productState` set to what Audible says (for these, `NOT_AVAILABLE_FOR_PURCHASE`). `isAvailable` is not a reliable way to spot one, so read `productState`. It's Audible's own string, so match it as plain text. If Audible starts selling the book again, the next time Libex fetches it the stored state follows.
+The live `/book` endpoint returns it as normal, with `productState` set to what Audible says (for these, `NOT_AVAILABLE_FOR_PURCHASE`). `isAvailable` isn't a reliable way to spot one, so read `productState`. It's Audible's own string, so compare it as plain text. If Audible starts selling the book again, the next time Libex fetches it the stored state follows.
 
 Audible's search leaves these books out. On libexdb.com, `/search` and `/{region}/search` add them back when the title, keywords, author or narrator match, with `productState` on each, and the Audiobookshelf search can return up to 9 matches instead of 5. On your own instance this is a setting that is off by default; see [Configuration](https://docs.libexdb.com/configuration/).
 
@@ -76,12 +70,7 @@ There's no list of them like `/db/delisted`, and `/db` can't filter on `productS
 
 ## Regions
 
-Libex serves all eleven Audible marketplaces. The counts are the public
-instance's stored library, read live from `GET /db/stats?region=xx` — each
-badge links to the call it comes from. Narrators isn't a column: that table has
-no region column, so a scoped call returns the same figure as the global
-Narrators badge above, for every region. Coverage grows with regional traffic —
-every `?region=xx` request that fetches from Audible persists what it gets.
+Libex serves all eleven Audible marketplaces. The counts are the public instance's stored library, read live from `GET /db/stats?region=xx`, and each badge links to the call it comes from. There's no Narrators column because the narrators table has no region column, so a scoped call returns the same figure as the global Narrators badge above. Coverage grows with regional traffic: every `?region=xx` request that fetches from Audible stores what it gets.
 
 | Code | Region | Books | Authors | Series | Books w/ Chapters |
 |---|---|---|---|---|---|
@@ -97,77 +86,53 @@ every `?region=xx` request that fetches from Audible persists what it gets.
 | `in` | India | — | — | — | — |
 | `br` | Brazil | — | — | — | — |
 
-`it`, `in` and `br` are supported like every other market but have seen almost
-no traffic yet, so there's next to nothing stored for them. A dash means
-there's too little stored there to be worth a badge, not that Libex can't
-serve that region.
+`it`, `in` and `br` work like every other market but have seen almost no traffic, so there's next to nothing stored for them. A dash means there's too little stored to be worth a badge, not that Libex can't serve the region.
 
 ---
 
 ## Why Libex?
 
-The audiobook automation community has long depended on metadata services to power tools like Readarr, Audiobookshelf, and custom managers. When those services disappear or restrict usage, every project depending on them breaks.
+Tools like Readarr, Audiobookshelf and custom managers depend on metadata services. When one of those disappears or restricts usage, everything built on it breaks. Libex is meant to be a permanent, community-owned alternative:
 
-Libex exists to be a permanent, community-owned alternative:
-
-- **MIT licensed** — no restrictions, fork it, build on it, use it however you want
-- **No usage restrictions** — works with any software, any workflow
-- **AudiMeta-derived shapes** — response objects follow AudiMeta's field names and structure, and Libex only ever adds to them
-- **Audible-first** — Audible is the source of truth; the local database is a fallback and a cache, not a crutch
-- **Persistent local library** — every book, author, and series ever requested is stored and queryable
-- **All regions** — full support for all Audible markets without language restrictions
-- **Self-hostable** — run your own with Docker Compose; the [self-hosting docs](https://docs.libexdb.com/) show how
+- **MIT licensed**: fork it, build on it, use it however you want
+- **No usage restrictions**: it works with any software
+- **AudiMeta-derived shapes**: response objects follow AudiMeta's field names and structure, and Libex only ever adds to them
+- **Audible-first**: Audible is the source of truth, and the local database is a fallback and a cache
+- **Persistent local library**: requested books, authors and series are stored and can be queried
+- **All regions**: every Audible market, in any language
+- **Self-hostable**: run your own with Docker Compose, see the [self-hosting docs](https://docs.libexdb.com/)
 
 ---
 
 ## Run It Locally
 
-`libex-core` is the same Audible lookups as a Python package and a command-line tool, with no server involved: books, chapters, series, authors, narrators, search and new releases, in all eleven regions, with an optional local database.
+`libex-core` gives you the same Audible lookups as a Python package and a command-line tool, with no server involved. It covers books, chapters, series, authors, narrators, search and new releases in all eleven regions, with an optional local database.
 
 ```bash
 pip install libex-core
 libex-core book get ASIN --region us
 ```
 
-Requests leave from your own machine, so it asks you to choose a proxy or direct connection before it sends anything. Setup, commands, exit codes and the local store are on the [PyPI page](https://pypi.org/project/libex-core/) ([source](PYPI.md)).
+Requests leave from your own machine, so it asks you to choose a proxy or direct connection before it sends anything. Setup, commands, exit codes and the local store are covered on the [PyPI page](https://pypi.org/project/libex-core/), which is written in [PYPI.md](PYPI.md).
 
 ---
 
 ## Logging & Privacy
 
-**Libex does not record who calls it.** No IP address is logged — not in full,
-not truncated, not hashed — and no header or connection detail that would
-identify a caller is written anywhere. Search text is stripped from the log
+**Libex does not record who calls it.** No IP address is logged, whether in full, truncated or hashed, and nothing about your connection is recorded. The one request header logged is the user agent, which normally names client software (see below). Search text is stripped from the log
 lines Libex writes about a request, with one exception noted below. See
 [PRIVACY.md](PRIVACY.md) for the full policy.
 
-The public instance uses [Axiom](https://axiom.co) for structured request
-logging, so that broken endpoints and failing deploys are visible. This is
-disclosed transparently.
+The public instance uses [Axiom](https://axiom.co) for structured request logging, so I can see broken endpoints and failing deploys.
 
 **What is logged:**
 - Request method, path, and status code
 - Response time
-- Query parameters — **names and values are allowlisted.** Structural params
-  (`region`, `limit`, `page`, `sort`, filters) keep their values; anything a
-  caller typed (`name`, `keywords`, `title`, `author`) keeps its name and loses
-  its value to `REDACTED`; a name Libex doesn't recognise is dropped from the
-  line entirely
-- User agent — this names client *software*, not a person, and with no address
-  logged beside it there is nothing to tie it back to an individual
-- Cache hit/miss
-- The process id of the worker that handled the request — a number belonging to
-  the server, identical for every request that worker serves, and unrelated to
-  who sent any of them
-- A request id — a random value minted fresh for each request and echoed back
-  in the `X-Request-Id` response header, so you can quote one request in a bug
-  report. It's never taken from a header you send, and it isn't reused between
-  requests
-- Whether the response was complete and, if not, why, plus where the data in
-  it came from (Audible, cache, DB, or a mix) — the same `X-Libex-Complete`,
-  `X-Libex-Incomplete-Reason` and `X-Libex-Source` values described under
-  Response headers below, describing what Libex sent back rather than who
-  asked for it
+- Query parameters, allowlisted by name and value. Structural params (`region`, `limit`, `page`, `sort`, filters) keep their values. Anything a caller typed (`name`, `keywords`, `title`, `author`) keeps its name but its value becomes `REDACTED`. A name Libex doesn't recognise is dropped, and only a count of them (`_unrecognised=N`) is kept. A structural value that looks unsafe (too long, or containing `;`, `=` or control characters) also becomes `REDACTED`
+- User agent, logged as sent. It normally names client *software*, not a person, and with no address logged beside it there's nothing to tie it back to an individual
+- The process id of the worker that handled the request. It belongs to the server, is the same for every request that worker serves, and has nothing to do with who sent them
+- A request id, a random value generated for each request and echoed back in the `X-Request-Id` response header so you can quote it in a bug report. It's never taken from a header you send and is never reused
+- Whether the response was complete and, if not, why, plus where its data came from (Audible, cache, DB, or a mix). These are the `X-Libex-Complete`, `X-Libex-Incomplete-Reason` and `X-Libex-Source` values described under Response headers in [API Behavior](#api-behavior). They describe what Libex sent back, not who asked for it
 - Errors and exceptions. An unhandled error logs its message so a broken deploy
   can be diagnosed; if a message was built from something you sent, that text
   appears in that one line
@@ -175,29 +140,13 @@ disclosed transparently.
 **What is NOT logged:**
 - Your IP address, in any form
 - Anything you typed into a search, apart from the error case above
-- Cookies, trackers, or fingerprinting of any kind — Libex sets none
+- Cookies, trackers or fingerprinting of any kind. Libex sets none
 
-**Why I log:**
-To see which endpoints are failing and how fast they respond. Without
-per-endpoint visibility, a bad release breaks things silently. None of that
-requires knowing who you are.
+**Why I log:** To see which endpoints are failing and how fast they respond. Without that, a bad release breaks things silently. None of it requires knowing who you are.
 
-**Who can see the logs:**
-The instance maintainer is the only one with query access to the Axiom
-dataset, but Axiom itself holds it too — a vendor storing your data on its own
-infrastructure is a third party with access to it, not just the maintainer.
-On the public instance, logs are retained for 30 days and then automatically
-deleted by Axiom — a setting on that Axiom dataset, not a property of Libex
-itself. The public instance also sits behind Cloudflare, which sees every
-request in order to terminate TLS — including your real IP, which is outside
-Libex's control. Axiom and Cloudflare receive this data only to provide those
-services. They're not the only recipients of request data — see [Who receives
-data](PRIVACY.md#who-receives-data) in the privacy notice for the complete
-list, including Audible and the VPN provider, and what each can see.
+**Who can see the logs:** I'm the only one with query access to the Axiom dataset, but Axiom holds it too, so a third party has access to it as well as me. On the public instance, logs are kept for 30 days and then deleted automatically by Axiom. That's a setting on the dataset, not something Libex does itself. The public instance also sits behind Cloudflare, which sees every request in order to terminate TLS, including your real IP. That's outside Libex's control. Axiom and Cloudflare receive this data only to provide those services, and they aren't the only recipients. [Who receives data](PRIVACY.md#who-receives-data) in the privacy notice lists all of them, including Audible and the VPN provider, and what each can see.
 
-**The API docs are served locally.** The interactive docs at `/docs` and
-`/redoc` are rendered from assets Libex ships — not from a CDN. Opening them
-contacts nothing but Libex.
+**The API docs are served locally.** The interactive docs at `/docs` and `/redoc` are rendered from assets Libex ships, not from a CDN, so opening them contacts nothing but Libex.
 
 **If you self-host:** logging is optional, and nothing leaves your server unless you set `AXIOM_TOKEN`. See [Logging](https://docs.libexdb.com/logging/).
 
@@ -205,21 +154,21 @@ contacts nothing but Libex.
 
 ## API Behavior
 
-**Response headers:** Every response carries `X-Request-Id`, a fresh id for quoting a specific request in a bug report. The book, series and author endpoints also carry `X-Libex-Complete` (whether the body holds everything you asked for) and, when it doesn't, `X-Libex-Incomplete-Reason`; most of them also carry `X-Libex-Source` (where the data in the body came from — Audible, cache, DB, or a mix). All four are exposed through CORS for browser JavaScript to read. Full contract in `/docs`.
+**Response headers:** Every response carries `X-Request-Id`, a fresh id for quoting a specific request in a bug report. The book, series and author endpoints also carry `X-Libex-Complete` (whether the body holds everything you asked for) and, when it doesn't, `X-Libex-Incomplete-Reason`. Most of them also carry `X-Libex-Source` (where the data came from: Audible, cache, DB, or a mix). All four are exposed through CORS so browser JavaScript can read them. The full contract is in `/docs`.
 
-**Compression:** A response of 1000 bytes or more is gzip-compressed when you send `Accept-Encoding: gzip`; smaller responses are always sent uncompressed. Either way, a response at or above that size carries `Vary: Accept-Encoding` — worth knowing if you run a cache or CDN in front of Libex, since it means the compressed and uncompressed bodies are cached separately.
+**Compression:** A response of 1000 bytes or more is gzip-compressed when you send `Accept-Encoding: gzip`; smaller responses are always sent uncompressed. Either way, a response at or above that size carries `Vary: Accept-Encoding`, so if you run a cache or CDN in front of Libex, the compressed and uncompressed bodies are cached separately.
 
-**Caching:** The book, series and author endpoints, plus `/quick-search`, default to serving Libex's stored copy (`cache=true`), which can be up to 24 hours old on libexdb.com. Pass `cache=false` on any of them to force a live Audible fetch instead.
+**Caching:** The book, series and author endpoints, plus `/quick-search`, serve Libex's stored copy by default (`cache=true`), which can be up to 24 hours old on libexdb.com. Pass `cache=false` to any route that takes it for a live Audible fetch; `/docs` shows which do. On `/quick-search` it only affects the book details, since suggestions always come live.
 
-**HTML content:** `description` and `summary` on book responses, `description` on series responses and `description` on author responses are plain text, with line breaks kept and the HTML removed. Book responses also carry `descriptionHtml` (the short description) and `summaryHtml` (the long publisher description), and series responses carry `descriptionHtml`, each exactly as Audible sent it, unvalidated and unsanitized, so encode or sanitize it before you render it. They are `null` until that record is next fetched from Audible. Authors have no HTML field, because Audible sends plain-text bios.
+**HTML content:** `description` and `summary` on book responses, and `description` on series and author responses, are plain text with the line breaks kept and the HTML removed. Book responses also carry `descriptionHtml` (the short description) and `summaryHtml` (the long publisher description), and series responses carry `descriptionHtml`, each exactly as Audible sent it, unvalidated and unsanitized, so encode or sanitize it before you render it. They are `null` until that record is next fetched from Audible. Authors have no HTML field, because Audible sends plain-text bios.
 
-**Series profile:** series responses also carry `authors`, `narrators`, `genres`, `rating`, `numRatings` and `numReviews`, taken from the series' own Audible record. They are `null` until that record has been fetched, and `[]` when Audible listed none, so `null` means "not known yet", not "none". Series authors and narrators come as names only, with `asin` always `null`. Audible often sends `0` for the rating counts on series, and I return it as sent.
+**Series profile:** series responses also carry `authors`, `narrators`, `genres`, `rating`, `numRatings` and `numReviews`, taken from the series' own Audible record. They are `null` until that record has been fetched and `[]` when Audible listed none, so `null` means "not known yet" rather than "none". Series authors and narrators come as names only, with `asin` always `null`. Audible often sends `0` for the rating counts on series, and I return it as sent.
 
 **Image URLs:** Cover image URLs are returned with Audible size suffixes stripped, giving you the base high-resolution image URL.
 
-**ASIN validation:** All ASIN parameters are validated against Audible's 10-character alphanumeric format. Invalid ASINs return a 404 with a clear error message.
+**ASIN validation:** All ASIN parameters are validated against Audible's 10-character alphanumeric format. Invalid ASINs return a 404.
 
-**Region validation:** All region parameters are validated against supported Audible regions. Invalid regions return a 400 error.
+**Region validation:** All region parameters are validated against supported Audible regions. Invalid regions return a 400 error, except on the two Audiobookshelf search routes (`/{region}/search` and `/{region}/quick-search/search`), which return 404, and the stats badges, which draw a grey "invalid region" badge.
 
 **Error codes:** Libex's own error bodies are `{error, status_code, code}`. `status_code` still says how the request failed; `code` says whose gap it is, so you can branch on it instead of parsing `error`:
 
@@ -233,23 +182,23 @@ An Audible outage is always a `503`, never a `404`, and so is a database failure
 
 FastAPI's own request-validation errors (`422`) and unknown-route responses keep their `{detail}` body, and an unhandled server error (`500`) is still just `{error, status_code}`.
 
-**Local database:** Every successful Audible response is written to a persistent relational database. This powers the DB query endpoints and serves as a fallback when Audible is unavailable.
+**Local database:** Audible responses are saved to a relational database in the background (best effort; under heavy load a write can be skipped). The DB query endpoints read from it, and so does the fallback when Audible is unavailable.
 
-**Virtual Voice Audiobooks:** Book responses include `isVvab` (boolean indicating whether the book is a Virtual Voice Audiobook — AI-narrated rather than human-narrated).
+**Virtual Voice Audiobooks:** Book responses include `isVvab`, a boolean for whether the book is a Virtual Voice Audiobook (AI-narrated rather than human-narrated).
 
-**Audible plans:** Book responses include `plans` (list of Audible plan names such as `"US Minerva"` or `"AccessViaMusic"`), letting clients determine subscription availability programmatically.
+**Audible plans:** Book responses include `plans`, a list of Audible plan names such as `"US Minerva"` or `"AccessViaMusic"`, so a client can tell which subscriptions cover the book.
 
-**Goodreads rating and audio sample:** Book responses include `goodreadsRatings`, `sampleUrl` and `isPreviewEnabled`, independent of each other. `goodreadsRatings` is the object Audible attaches, with its keys as sent: `count` and `rating` are Audible's display strings (for example `"395,108 ratings"` and `"4.0 on"`) and `rating_num` is the number. Audible only sends it in the US marketplace, so it is `null` for every other region. `sampleUrl` is the audio sample Audible links, and `isPreviewEnabled` is whether it has preview on; Audible sometimes sends a sample with preview off, and I serve both as sent. All three are `null` until that book is next fetched from Audible. A value Audible sends that isn't the expected type, or an empty Goodreads object, is served as `null` and kept as sent in `audibleExtras`.
+**Goodreads rating and audio sample:** Book responses include `goodreadsRatings`, `sampleUrl` and `isPreviewEnabled`, independent of each other. `goodreadsRatings` is the object Audible attaches, with its keys as sent: `count` and `rating` are Audible's display strings (for example `"395,108 ratings"` and `"4.0 on"`) and `rating_num` is the number. Audible only sends it in the US marketplace, so it is `null` for every other region. `sampleUrl` is the audio sample Audible links, and `isPreviewEnabled` is whether it has preview on; Audible sometimes sends a sample with preview off, and I serve both as sent. All three are `null` until that book is next fetched from Audible. If Audible sends a value of the wrong type, or an empty Goodreads object, I serve `null` and keep what it sent in `audibleExtras`.
 
-**Everything else Audible sends:** Book responses include `audibleExtras`, every top-level field from Audible's response that no other field on the book already covers — so a field Audible adds later shows up here instead of being dropped. It's `null` when nothing has been captured for that book yet, `{}` when Audible had nothing extra to add, and a populated object otherwise; treat its contents as untrusted upstream data. The accumulation lives in the local database rather than in each response — the stored record unions the keys from every fetch it has seen, so a key Audible stops sending is still kept there and the `/db/*` endpoints are where you read it deliberately, while a book served from a live Audible fetch or from cache carries just that one fetch's blob. `extrasWithheld` is `null` unless something was left out (for example a podcast's per-episode entries, or a blob too large to keep), in which case it records what and why.
+**Everything else Audible sends:** Book responses include `audibleExtras`: every top-level field in Audible's response that no other field on the book already covers. A field Audible adds later shows up here instead of being dropped. It's `null` when nothing has been captured for that book yet, `{}` when Audible had nothing extra to add, and a populated object otherwise. Treat its contents as untrusted upstream data. The stored record unions the keys from every fetch it has seen, so a key Audible stops sending is still kept, and you read that accumulated version through the `/db/*` endpoints. A live `cache=false` fetch carries only that fetch's blob. A cache hit usually carries the accumulated version, since the cache holds the stored record after each write. `extrasWithheld` is `null` unless something was left out (for example a podcast's per-episode entries, or a blob too large to keep), in which case it records what and why.
 
-**Narrator profiles:** Narrator responses from `/db/narrator` include enrichment data sourced from [NarratorList.com](https://narratorlist.com) and [AussieNarrator.com](https://aussienarrator.com) where available. When profile data is present, the response includes `source`, `sourceUrl` (link to the narrator's full profile), `sourceUpdatedAt`, and an `attribution` string (e.g. `"Profile data provided by NarratorList.com, retrieved May 2026"`). Consumers displaying narrator data should include this attribution where practical.
+**Narrator profiles:** Narrator responses from `/db/narrator` include profile data from [NarratorList.com](https://narratorlist.com) and [AussieNarrator.com](https://aussienarrator.com) where available. When it's present, the response includes `source`, `sourceUrl` (link to the narrator's full profile), `sourceUpdatedAt`, and an `attribution` string (e.g. `"Profile data provided by NarratorList.com, retrieved May 2026"`). Consumers displaying narrator data should include this attribution where practical.
 
 ---
 
 ## Audiobookshelf Configuration
 
-Audiobookshelf's custom metadata provider calls `/{region}/search`, not `/search`. When configuring ABS, set your base URL to include the region:
+Audiobookshelf's custom metadata provider calls `/{region}/search`, not `/search`, so set your base URL to include the region:
 
 ```
 https://libexdb.com/us
@@ -257,7 +206,7 @@ https://libexdb.com/us
 
 For your own instance, use your own address instead, for example `http://YOUR-IP:3333/us`.
 
-ABS will then call `/us/search?title=...&author=...` which returns the `{"matches": [...]}` format ABS expects. The flat `/search` endpoint returns a different format that ABS cannot parse.
+ABS then calls `/us/search?title=...&author=...`, which returns the `{"matches": [...]}` format it expects. The flat `/search` endpoint returns a different format that ABS can't parse.
 
 ---
 
@@ -283,7 +232,7 @@ ABS will then call `/us/search?title=...&author=...` which returns the `{"matche
 | GET | `/quick-search` | Quick search via suggestions |
 | GET | `/new-releases` | Recently released books, scanned live from Audible, newest first. Scope to one `category` (from `/categories`); without it, returns a live sample |
 | GET | `/coming-soon` | Upcoming books, scanned live from Audible, soonest first. Scope to one `category` (from `/categories`); without it, returns a live sample |
-| GET | `/categories` | List Audible's genre categories for a region as a nested tree (up to five levels deep), or a flat list with `?flat=true`; limit the levels with `?depth=N` (`depth=1` for just the top-level parents) — the ids for the `category` param |
+| GET | `/categories` | The ids for the `category` param: Audible's genre categories for a region as a nested tree (up to five levels deep), or a flat list with `?flat=true`; limit the levels with `?depth=N` (`depth=1` for just the top-level parents) |
 | GET | `/{region}/search` | Regional search for Audiobookshelf compatibility |
 | GET | `/{region}/quick-search/search` | Regional quick search for Audiobookshelf compatibility |
 | GET | `/db/book` | Query the local indexed book library. Without `?region=`, each ASIN appears once, as its first-stored record, and filters are tested against that record; pass a region to list that marketplace's records |
@@ -297,7 +246,7 @@ ABS will then call `/us/search?title=...&author=...` which returns the `{"matche
 | GET | `/db/vvab` | Get all virtual voice audiobooks (AI-narrated) from local DB (`region` as for `/db/book`) |
 | GET | `/db/new-releases` | Get recently released books from local DB, newest first (`region` as for `/db/book`) |
 | GET | `/db/coming-soon` | Get upcoming books from local DB, soonest first (`region` as for `/db/book`) |
-| GET | `/db/stats` | Get counts of books, authors, narrators, series, and books with chapters in local DB. Pass `region` to scope books, authors, series, and booksWithChapters to one region — narrators has no region column so it stays global, `books` counts stored records, one per ASIN and region, while `distinctBookAsins` counts the ASINs among them; a scoped response also carries `seriesRegionUnknown`, kept for compatibility and always `0` |
+| GET | `/db/stats` | Get counts of books, authors, narrators, series, and books with chapters in local DB. Pass `region` to scope books, authors, series and booksWithChapters to one region. Narrators has no region column, so it stays global. `books` counts stored records, one per ASIN and region, while `distinctBookAsins` counts the ASINs among them. A scoped response also carries `seriesRegionUnknown`, kept for compatibility and always `0` |
 | GET | `/db/stats/badge/{metric}.svg` | The same counts drawn as an SVG badge, for embedding in a page. `metric` is one of `books`, `booksWithChapters`, `authors`, `narrators`, `series`; `region` scopes it the same way, and `label=false` draws the bare number with no label |
 | GET | `/db/author/{asin}` | Get author from local DB |
 | GET | `/db/author/{asin}/books` | Get author's books from local DB |
@@ -310,17 +259,17 @@ ABS will then call `/us/search?title=...&author=...` which returns the `{"matche
 | GET | `/db/search/series` | Ranked search of stored series by `name`, same parameters as `/db/search/authors`. Results are `/db/series/{asin}` records plus `bookCount`, the stored books linked to the series |
 | GET | `/health` | Health check |
 
-Full interactive documentation available at `/docs` when running.
+The full interactive documentation is at `/docs` on any running instance.
 
 ---
 
 ## DB Query Endpoints
 
-`GET /db/book` queries books that have been fetched and stored locally without hitting Audible. Useful for searching your indexed library by metadata.
+`GET /db/book` queries the books Libex has fetched and stored, without calling Audible.
 
-All parameters are optional but at least one filter (or a `sort`) must be provided. Supports pagination via `limit` (default 20, max 100) and `page` (default 1).
+No single parameter is required, but you need at least one filter or a `sort`. Supports pagination via `limit` (default 20, max 100) and `page` (default 1).
 
-The same filter set is available on the other book-list DB endpoints too — `/db/vvab`, `/db/plans/{plan_name}`, `/db/author/{asin}/books`, `/db/series/{asin}/books`, and `/db/narrator/books` — minus whichever field is already the endpoint's scope (e.g. `/db/vvab` doesn't take `is_vvab`).
+The other book-list DB endpoints take the same filters: `/db/vvab`, `/db/plans/{plan_name}`, `/db/author/{asin}/books`, `/db/series/{asin}/books` and `/db/narrator/books`. The exception is whichever field is already the endpoint's scope, so `/db/vvab` doesn't take `is_vvab`.
 
 | Parameter | Type | Match |
 |-----------|------|-------|
@@ -354,7 +303,7 @@ The same filter set is available on the other book-list DB endpoints too — `/d
 
 Use `/db/genres` to discover the genre/tag names for `genre` (optionally with `?search=`), or `/categories` to discover the category ids for `category`.
 
-`manualEntry` is true for a record that was first entered by hand, because Audible had stopped listing the book. It stays true after Audible lists the book again. `/book` shows it when it answers from the stored copy (a cache hit, or during an Audible outage); a fresh answer from Audible reads false. See [Delisted Books](#delisted-books).
+`manualEntry` marks a record I entered by hand because Audible had delisted the book. See [Delisted Books](#delisted-books) for how it behaves.
 
 ### Sorting
 
@@ -364,7 +313,7 @@ Those same live book-list endpoints also accept a subset of the filters — rati
 
 ### Release windows (new releases & coming soon)
 
-There are two pairs of endpoints for browsing by release date — a local DB pair and a live Audible pair. All four take a `days` window (one of 30, 60, 90, 120, 240, 365; default 30) and the full live filter set, plus `sort`/`order`. The live pair also takes an optional `category` (see below).
+There are two pairs of endpoints for browsing by release date: a local DB pair and a live Audible pair. All four take a `days` window (one of 30, 60, 90, 120, 240, 365; default 30) and the full live filter set, plus `sort`/`order`. The live pair also takes an optional `category` (see below).
 
 **Local DB** (instant, no Audible call):
 - `GET /db/new-releases` — books released in the last `days`, newest first. Already-released only.
@@ -374,11 +323,11 @@ There are two pairs of endpoints for browsing by release date — a local DB pai
 - `GET /new-releases` — same look-back, newest first.
 - `GET /coming-soon` — same look-ahead, soonest first.
 
-Audible exposes no direct new-releases or coming-soon feed, and any single catalog query is capped at a few hundred results, so the live pair reconstructs each list by scanning the catalog. To stay fast, the live endpoints scan **one category at a time**: pass a `category` id (from `GET /categories`) to get the full window for that category. Without a `category`, the scan walks Audible's un-categoried catalog — which is capped — so the bare call returns a **live sample**, not the whole catalog. The results are date-based and can't change until the date rolls over, so they're cached until the next UTC midnight and refresh on the first request of the new day.
+Audible exposes no direct new-releases or coming-soon feed, and any single catalog query is capped at a few hundred results, so the live pair reconstructs each list by scanning the catalog. To keep them fast, the live endpoints scan one category at a time. Pass a `category` id (from `GET /categories`) to get the full window for that category. Without one, the scan walks Audible's uncategorised catalog, which is capped, so a bare call returns a live sample rather than the whole catalog. The results are date-based and can't change until the date rolls over, so they're cached until the next UTC midnight and refresh on the first request of the new day.
 
-For the **complete** list across all categories, use the **DB** endpoints (`/db/new-releases`, `/db/coming-soon`), which list what Libex has stored, or aggregate per-category `/new-releases` calls client-side. Use the **live** endpoints when you want the freshest data for a specific category straight from Audible, including brand-new pre-orders that may not be stored yet.
+For the complete list across all categories, use the DB endpoints (`/db/new-releases`, `/db/coming-soon`), which list what Libex has stored, or aggregate per-category `/new-releases` calls yourself. Use the live endpoints for the freshest data on a specific category straight from Audible, including brand-new pre-orders that may not be stored yet.
 
-`GET /categories` returns the category ids (and names) you can pass as `category`, as a nested tree that mirrors Audible's full taxonomy — up to five levels deep and ragged (some branches stop early, some go the full depth), each node carrying its own children. It's fetched fresh from Audible on each call and reconciled into the local store, which mirrors Audible's current taxonomy — new categories are added and ones Audible has moved or dropped are pruned, so a reshuffle on their end doesn't leave stale entries behind. Pass `?flat=true` to get a flat list instead of the tree — each node carries its `ancestors` (the {id, name} chain from the top-level root down to its parent, in order), so its depth and lineage are still recoverable. Pass `?depth=N` to limit how many levels come back — `depth=1` returns just the top-level parents, `depth=2` the top two levels, and so on; this works with both the nested and flat forms. Note this is Audible's *category* taxonomy, which is different from `/db/genres` (the genre/tag *names* attached to stored books).
+`GET /categories` returns the category ids (and names) you can pass as `category`. They come as a nested tree that mirrors Audible's full taxonomy, up to five levels deep and ragged: some branches stop early and some go the full depth, and each node carries its own children. It's served from Libex's stored copy, refreshed from Audible once that copy is more than a day old, and the refresh is reconciled into the store. New categories are added and ones Audible has moved or dropped are pruned, so a reshuffle on their end doesn't leave stale entries behind. Pass `?flat=true` for a flat list instead of the tree. Each node then carries its `ancestors` (the {id, name} chain from the top-level root down to its parent, in order), so its depth and lineage are still recoverable. Pass `?depth=N` to limit how many levels come back: `depth=1` returns just the top-level parents, `depth=2` the top two levels, and so on. It works with both the nested and flat forms. This is Audible's *category* taxonomy, which is different from `/db/genres` (the genre/tag *names* attached to stored books).
 
 ### Narrator filters
 
@@ -388,7 +337,7 @@ For the **complete** list across all categories, use the **DB** endpoints (`/db/
 
 ## Migrating from AudiMeta
 
-Libex is not a drop-in replacement for AudiMeta. Its response objects started from AudiMeta's shapes and field names, and Libex has since grown past it, so some endpoints, parameters and fields differ. To migrate:
+Libex is not a drop-in replacement for AudiMeta. Its response objects started from AudiMeta's shapes and field names, but Libex has grown past them, so some endpoints, parameters and fields differ. To migrate:
 
 1. Use [libexdb.com](https://libexdb.com), or [run your own instance](https://docs.libexdb.com/install/)
 2. Update your base URL from your AudiMeta instance to your Libex instance
@@ -399,8 +348,8 @@ Differences you may hit:
 - Bulk `/book?asins=` returns `{books, notFound, placeholderRecords, notFetched}` with `200`. AudiMeta returned a bare array, and `404` when it was empty. `notFound` holds only ASINs Audible confirmed it doesn't have. `notFetched` is always present and holds ASINs lost to an Audible outage with no stored or cached copy; retry those. The four lists never share an ASIN.
 - `/book?asin=` (singular query parameter) is not supported and returns `422`.
 - `/podcast/{asin}` and `/ping` do not exist.
-- Libex's own errors (invalid ASIN, invalid region, not found, upstream failure) return `{error, status_code, code}`; see Error codes under API Behavior. A server error (`500`) returns `{error, status_code}` with no `code`. Request-validation errors (`422`) and unknown routes return FastAPI's `{detail}` instead. AudiMeta used `{message}` or `{errors: [...]}`.
-- An invalid ASIN returns `404` and an invalid region `400`. AudiMeta returned `422` for both.
+- Libex's own errors (invalid ASIN, invalid region, not found, upstream failure) return `{error, status_code, code}`; see [Error codes](#api-behavior) under API Behavior. A server error (`500`) returns `{error, status_code}` with no `code`. Request-validation errors (`422`) and unknown routes return FastAPI's `{detail}` instead. AudiMeta used `{message}` or `{errors: [...]}`.
+- An invalid ASIN returns `404`, and an invalid region `400` (`404` on the Audiobookshelf search routes). AudiMeta returned `422` for both.
 - An empty author or series list returns `404`. AudiMeta returned `[]` with `200`.
 - Author books ignores `page` and `limit`.
 - Some smaller differences in defaults and null handling.
@@ -417,25 +366,25 @@ Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for branch nam
 
 ## Disclaimer
 
-Libex is a metadata tool that fetches publicly available information from Audible's API. It does not host, distribute, or provide access to copyrighted audio content. Users are responsible for ensuring their use complies with applicable laws and Audible's terms of service.
+Libex is a metadata tool that fetches publicly available information from Audible's API. It does not host, distribute, or provide access to copyrighted audio content. Users are responsible for making sure their use complies with applicable laws and Audible's terms of service.
 
 ---
 
 ## Acknowledgements
 
-**Audible** — All metadata is sourced from Audible's public API. Libex is an independent project and is not affiliated with, endorsed by, or sponsored by Audible or Amazon.
+**Audible**: All metadata comes from Audible's public API. Libex is an independent project and isn't affiliated with, endorsed by or sponsored by Audible or Amazon.
 
 **[NarratorList.com](https://narratorlist.com)** — Narrator profile data including biographies, images, languages, and accent ratings is sourced from NarratorList.com. NarratorList is a community-built database where audiobook narrators curate their own profiles. Maintained by Amy Soakes.
 
 **[AussieNarrator.com](https://aussienarrator.com)** — Additional narrator profile data for Australian and New Zealand narrators. A sister site to NarratorList.com, also maintained by Amy Soakes.
 
-**[Axiom](https://axiom.co)** — Structured logging for the public instance. Axiom provides the observability layer that helps me monitor and improve Libex.
+**[Axiom](https://axiom.co)**: Structured logging for the public instance, which is how I monitor it.
 
-**[AudiMeta](https://github.com/Vito0912/AudiMeta)** — The original Audible metadata service that inspired Libex and demonstrated the community need for this tooling. Credit to Vito0912 for pioneering this space.
+**[AudiMeta](https://github.com/Vito0912/AudiMeta)**: The Audible metadata service that inspired Libex and showed the community needed this. Credit to Vito0912 for pioneering it.
 
-**[FastAPI](https://fastapi.tiangolo.com)** — The modern Python web framework powering Libex.
+**[FastAPI](https://fastapi.tiangolo.com)**: The Python web framework Libex runs on.
 
-**[SQLAlchemy](https://www.sqlalchemy.org)** — Async database toolkit for Python powering Libex's full relational schema across books, authors, series, narrators, genres, and their relationships.
+**[SQLAlchemy](https://www.sqlalchemy.org)**: The async database toolkit behind Libex's relational schema for books, authors, series, narrators and genres.
 
 ---
 

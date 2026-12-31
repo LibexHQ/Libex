@@ -49,7 +49,7 @@ STORED_FILL_CONCURRENCY = 4
 
 # What the fill's own reads and grading get in total, pool wait included. The
 # wait on Audible's pages is not counted.
-STORED_FILL_TIMEOUT_SECONDS = 0.5
+STORED_FILL_TIMEOUT_SECONDS = 1.0
 
 # Never awaited on: a search that finds it full is served without the fill.
 _fill_slots = asyncio.Semaphore(STORED_FILL_CONCURRENCY)

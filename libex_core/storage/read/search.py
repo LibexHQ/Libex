@@ -561,7 +561,7 @@ async def search_series_ranked(
 # On Postgres every statement of a fill gives up after this long and the caller
 # serves its other answer instead. SQLite has no statement timeout; its scoring
 # has FILL_SQLITE_SECONDS.
-FILL_STATEMENT_TIMEOUT_MS = 300
+FILL_STATEMENT_TIMEOUT_MS = 800
 
 # A title search whose candidates reach FILL_MAX_SCAN + 1 is too broad to tier:
 # ranking a truncated set could drop the best match, so it returns no
@@ -569,7 +569,7 @@ FILL_STATEMENT_TIMEOUT_MS = 300
 # unsold) over 929 title reads: the must-hit battery tops out at 138
 # candidates, series names at 251 (us "Halo", ca "Star Wars: Legends") and a
 # series name with its position at 209, and no read that finished inside the
-# 300 ms timeout returned more than 209. What passes 500 is a one-word flood
+# then 300 ms timeout returned more than 209. What passes 500 is a one-word flood
 # ("Le" 4,925, "Life" 3,197, "The" 25,321), which the timeout would take anyway.
 FILL_MAX_SCAN = 500
 

@@ -13,6 +13,14 @@ the first published version. Entries for earlier versions record changes made
 before publication: they are historical record for whoever embeds this package,
 not evidence that anyone consumed a given version at the time it was cut.
 
+## [0.31.1]
+
+A fix with no change to the package's public surface, so a PATCH. No migration.
+
+### Fixed
+- **The stored fill waits longer before giving up.** Reads on a Postgres store were taking 334 to 472 ms against a 300 ms limit, so most fills timed out and `search` with `stored_fill=True` came back without the stored books. Each Postgres read now gets 800 ms, up from 300, and the fill's own budget is 1 second, up from half a second. A fill that still runs out of time gives the page Audible alone gives, as before. A slow search can take up to about half a second longer.
+- **The overall cap on the fill is now 3 seconds, not 2.5.** It is the fill's budget plus the 2 seconds a SQLite store may spend scoring, and only the first part moved. The SQLite scoring time is unchanged. This corrects the 2.5 seconds given under 0.31.0, which is left as it was written.
+
 ## [0.31.0]
 
 This release adds a migration: run `alembic upgrade head`, or the library's upgrade, on any store you already have. It adds one partial index, on Postgres only; on SQLite it does nothing. The index is a plain build, not concurrent, so on a large Postgres store `books` is locked against writes while it builds and reads carry on; run the upgrade when nothing is writing. The package gains a keyword argument, two response fields and some readers, and changes no existing signature or return shape. With the new keyword left at its default, `search` and `abs_search` answer as before.

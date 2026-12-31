@@ -16,7 +16,7 @@ HOSTILE = "x'); DROP TABLE books; -- \\ % _"
 
 
 def test_the_bounds_are_the_measured_ones():
-    assert search.FILL_STATEMENT_TIMEOUT_MS == 300
+    assert search.FILL_STATEMENT_TIMEOUT_MS == 800
     assert search.FILL_MAX_SCAN == 500
     assert search.FILL_PERSON_LIMIT == 500
     assert search.FILL_HYDRATE_LIMIT == search.MAX_LIMIT == 50

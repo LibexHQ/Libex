@@ -210,7 +210,7 @@ async def test_the_fill_runs_on_its_own_sessions_within_the_hosted_budget(on, sl
     assert store.session() is factory.return_value
     assert request_session.mock_calls == []
     kwargs = fill.call_args.kwargs
-    assert kwargs["timeout"] == hosted.STORED_FILL_TIMEOUT_SECONDS == 0.5
+    assert kwargs["timeout"] == hosted.STORED_FILL_TIMEOUT_SECONDS == 1.0
     assert (kwargs["read_candidates"], kwargs["hydrate"]) == ("read", "hydrate")
 
 

@@ -10,6 +10,14 @@ contract: new fields, params, and endpoints are additive, and existing
 response shapes are never broken or removed. Expect MINOR bumps for new
 capabilities and PATCH bumps for fixes — MAJOR bumps should be rare.
 
+## [2.11.1]
+
+A fix, so a PATCH. No migration, nothing removed or renamed, and no change to any response shape.
+
+### Fixed
+- **The stored fill now waits longer before giving up.** With `SEARCH_STORED_FILL_ENABLED=true`, most fills were timing out on production reads that took 334 to 472 ms against a 300 ms limit on each read and half a second in total, so the search came back without the stored books it was meant to add. Each read now gets 800 ms and the whole fill gets a second. A fill that still runs out of time is skipped and the search is answered as Audible alone answers it, as before. With the setting off, nothing changes.
+- **A slow search can now take up to about half a second longer,** because the fill waits longer before it is given up. The time spent waiting on Audible is still not counted against the fill.
+
 ## [2.11.0]
 
 A new capability, so a MINOR, and it ships switched off. One database migration, which adds one partial index to `books` and rewrites nothing. The index is built concurrently, so reads and writes carry on. Nothing is removed or renamed. With `SEARCH_STORED_FILL_ENABLED` left at its default, every search answers exactly as it did before, apart from the two fields the Audiobookshelf-format search gains below.

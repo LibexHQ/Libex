@@ -285,6 +285,11 @@ async def test_a_planner_bug_gives_audibles_page_and_is_never_an_error_to_the_ca
 
 def test_the_whole_fill_time_is_the_fills_own_plus_a_sqlite_stores_scoring_deadline():
     assert STORED_FILL_TIMEOUT == _fill.FILL_TIMEOUT_SECONDS + reader.FILL_SQLITE_SECONDS
+    assert _fill.FILL_TIMEOUT_SECONDS == 1.0
+
+
+def test_the_postgres_statement_limit_sits_below_the_fills_time_budget():
+    assert reader.FILL_STATEMENT_TIMEOUT_MS / 1000 < _fill.FILL_TIMEOUT_SECONDS
 
 
 async def test_only_audibles_books_are_written_to_the_store_and_the_stored_ones_are_left_as_they_are(store):

@@ -50,7 +50,7 @@ logger = logging.getLogger("libex")
 
 # The whole fill, from the first read to the last, gets this long in total. It
 # counts the time spent in the store, never the time spent waiting on Audible.
-FILL_TIMEOUT_SECONDS = 0.5
+FILL_TIMEOUT_SECONDS = 1.0
 
 # A page is planned within two Audible requests. A third is only ever the fetch
 # of the plain page when the plan could not be kept.
